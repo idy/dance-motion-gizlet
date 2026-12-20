@@ -1,0 +1,56 @@
+id = "io.gizlet.idy.dance-motion-gizlet"
+version = "0.1.0"
+name = "Dance Motion"
+kind = "app"
+category = "game"
+subcategories = ["music", "arcade"]
+description = "A short rhythm dance game driven by Gizlet Motion, with five difficulty levels and a stylized performer."
+color = "#172A66"
+license = "MIT"
+runtime = 1
+web_play = true
+
+[names]
+zh-CN = "舞动节拍"
+
+[descriptions]
+zh-CN = "使用 Motion 角色骨骼和节拍输入完成短舞步，五档难度逐步增加音符密度和按键数量。"
+
+[about]
+en = "store/about.en.md"
+zh-CN = "store/about.zh-CN.md"
+
+[[packages]]
+target = "aarch64-unknown-linux-gnu"
+tier = "lite"
+entry = "bin/dance-motion-gizlet"
+
+[[packages]]
+target = "wasm32-unknown-emscripten"
+tier = "full"
+entry = "index.html"
+
+[[controls]]
+button = "dpad"
+action = "Choose lanes and hit the rhythm"
+actions = { zh-CN = "选择轨道并跟上节拍" }
+
+[[controls]]
+button = "a"
+action = "Confirm, hit the beat"
+actions = { zh-CN = "确认、按节拍击打" }
+
+[[controls]]
+button = "b"
+action = "Back or retry"
+actions = { zh-CN = "返回或重试" }
+
+[[controls]]
+button = "x"
+action = "Change difficulty"
+actions = { zh-CN = "切换难度" }
+
+[[controls]]
+button = "start"
+action = "Pause or resume"
+actions = { zh-CN = "暂停或继续" }

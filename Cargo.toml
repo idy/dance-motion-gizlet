@@ -1,0 +1,23 @@
+[package]
+name = "dance-motion-gizlet"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[[bin]]
+name = "dance-motion-gizlet"
+path = "src/main.rs"
+
+[features]
+gizlet-os = ["motion/gizlet-os", "raylib-sys/nobuild", "gizlet-device-input/evdev"]
+
+[dependencies]
+motion = { git = "https://github.com/gizlet/motion.git", tag = "v0.1.1", features = ["raylib"] }
+gizlet-device-input = { git = "https://github.com/gizlet/device-input.git", tag = "v2.1.0", features = ["raylib"] }
+raylib-sys = "6.0"
+
+[profile.release]
+lto = "thin"
+strip = true
