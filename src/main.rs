@@ -11,7 +11,7 @@ mod skin;
 mod ui;
 
 use art::{draw_stage_atmosphere, draw_stylized_figure, Effects, StageRipple};
-use audio::{Audio, Sfx, TrackId};
+use audio::{load_track_catalog, Audio, Sfx, TrackId, TrackMeta};
 use chart::{Event, Grade, SaveData, Session, DIFFICULTIES};
 use gizlet_device_input::{Button, Frame, Input, BUTTONS};
 use landscape::Landscape;
@@ -19,7 +19,7 @@ use models::Models;
 use motion::{ffi as rl, Library, Pack, Player};
 use rayui::{paint::Painter, platform::fonts::Fonts, theme::Theme};
 use skin::{faded, rgb, Skin, StageLens, PAPER};
-use std::{env, error::Error, ffi::CString};
+use std::{env, error::Error, ffi::CString, path::PathBuf};
 use ui::LobbyAction;
 
 const DANCE_PACK_JSON: &[u8] = include_bytes!("../assets/dance.json");
@@ -110,6 +110,7 @@ impl Controls {
 
 struct App<'a> {
     lib: &'a Library,
+    tracks: Vec<TrackMeta>,
     screen: Screen,
     save: SaveData,
     selected_track: usize,
@@ -133,23 +134,34 @@ struct App<'a> {
     effects: Effects,
 }
 
-const LOBBY_SHOWCASE: [&str; 5] = [
-    "dance/kickswing",
-    "dance/twostep",
-    "dance/wave",
-    "dance/shuffle",
-    "dance/hippop",
+const LOBBY_SHOWCASE: [&str; 10] = [
+    "dance/streetlight_whip",
+    "dance/mengren_kick",
+    "dance/running_man_pro",
+    "dance/disco_fever",
+    "dance/scissor_bounce",
+    "dance/popping_lock",
+    "dance/charleston_hop",
+    "dance/vogue_flash",
+    "dance/idol_energy",
+    "dance/windmill_sweep",
 ];
 
 impl<'a> App<'a> {
-    fn new(lib: &'a Library) -> Self {
+    fn new(lib: &'a Library, tracks: Vec<TrackMeta>) -> Self {
         let save = SaveData::load();
         let skin = save.skin;
-        let selected_track = save.track.min(TrackId::ALL.len() - 1);
+        let has_local = tracks.first().is_some_and(|t| t.is_local);
+        let selected_track = if has_local {
+            0
+        } else {
+            save.track.min(tracks.len().saturating_sub(1))
+        };
         let selected_diff = save.difficulty.min(DIFFICULTIES.len() - 1);
-        let clip = lib.clip("dance/kickswing").unwrap();
+        let clip = lib.clip("dance/streetlight_whip").unwrap();
         Self {
             lib,
+            tracks,
             screen: Screen::Lobby,
             save,
             selected_track,
@@ -161,7 +173,7 @@ impl<'a> App<'a> {
             new_record: false,
             session: None,
             player: Player::new(clip),
-            active_clip: "dance/kickswing",
+            active_clip: "dance/streetlight_whip",
             last_beat: 0.0,
             lobby_time: 0.0,
             lobby_move_idx: 0,
@@ -199,19 +211,19 @@ impl<'a> App<'a> {
         }
     }
 
-    fn current_track(&self) -> TrackId {
-        TrackId::ALL[self.selected_track]
+    fn current_track(&self) -> &TrackMeta {
+        &self.tracks[self.selected_track.min(self.tracks.len() - 1)]
     }
 
     fn start_play(&mut self, audio: &mut Audio) {
-        let track = self.current_track();
+        let track = self.current_track().clone();
         let diff = DIFFICULTIES[self.selected_diff];
         self.save.track = self.selected_track;
         self.save.difficulty = self.selected_diff;
         self.save.skin = self.skin;
         self.save.save();
 
-        let session = Session::new(track, diff, self.auto_demo);
+        let session = Session::new(track.clone(), diff, self.auto_demo);
         self.session = Some(session);
         self.screen = Screen::Play;
         self.paused = None;
@@ -219,8 +231,8 @@ impl<'a> App<'a> {
         self.new_record = false;
         self.last_beat = 0.0;
         self.user_yaw_offset = 0.0;
-        self.switch_clip("dance/groove", 0.22);
-        audio.start_song(track);
+        self.switch_clip("dance/groove", 0.08);
+        audio.start_song(&track);
     }
 
     fn update(&mut self, controls: &Controls, audio: &mut Audio, dt: f64, w: f32, h: f32) -> bool {
@@ -284,26 +296,25 @@ impl<'a> App<'a> {
         w: f32,
         h: f32,
     ) -> bool {
-        let track = self.current_track();
-        audio.preview(track);
+        let track = self.current_track().clone();
+        audio.preview(&track);
         let t = audio.step(dt);
         self.lobby_time += dt;
-        let beat = t * (track.bpm() / 60.0);
+        let beat = ((t - track.offset_sec) * (track.bpm / 60.0)).max(0.0);
         let delta_beat = (beat - self.last_beat).rem_euclid(32.0);
         if delta_beat > 0.0 && delta_beat < 2.0 {
             if beat.floor() != self.last_beat.floor() {
-                self.beat_pulse = 0.78;
+                self.beat_pulse = 0.82;
             }
             self.player.advance(delta_beat * 0.5);
         }
         self.last_beat = beat;
 
-        // Rotate showcase dance clips every 8 beats in the lobby so the stage feels alive!
-        let next_slot =
-            ((self.lobby_time / (8.0 * 60.0 / track.bpm())) as usize) % LOBBY_SHOWCASE.len();
+        // Rotate showcase 8-beat dance combos every 8 beats with crisp beat-snapped transitions!
+        let next_slot = ((beat / 8.0).floor() as usize) % LOBBY_SHOWCASE.len();
         if next_slot != self.lobby_move_idx {
             self.lobby_move_idx = next_slot;
-            self.switch_clip(LOBBY_SHOWCASE[next_slot], 0.24);
+            self.switch_clip(LOBBY_SHOWCASE[next_slot], 0.08);
         }
 
         if controls.down(Button::L1) {
@@ -317,7 +328,9 @@ impl<'a> App<'a> {
 
         // Desktop direct click support on tracks, difficulties, Play CTA, and 9-Skin Carousel!
         if let Some((mx, my)) = controls.mouse_click {
-            if let Some(act) = ui::hit_test_lobby(w, h, mx, my) {
+            if let Some(act) =
+                ui::hit_test_lobby(w, h, self.tracks.len(), self.selected_track, mx, my)
+            {
                 match act {
                     LobbyAction::SelectTrack(idx) => {
                         self.selected_track = idx;
@@ -354,11 +367,10 @@ impl<'a> App<'a> {
         }
 
         if controls.hit(Button::Up) {
-            self.selected_track =
-                (self.selected_track + TrackId::ALL.len() - 1) % TrackId::ALL.len();
+            self.selected_track = (self.selected_track + self.tracks.len() - 1) % self.tracks.len();
             audio.play_sfx(Sfx::UiMove);
         } else if controls.hit(Button::Down) {
-            self.selected_track = (self.selected_track + 1) % TrackId::ALL.len();
+            self.selected_track = (self.selected_track + 1) % self.tracks.len();
             audio.play_sfx(Sfx::UiMove);
         } else if controls.hit(Button::Left) {
             self.selected_diff = self.selected_diff.saturating_sub(1);
@@ -478,30 +490,45 @@ impl<'a> App<'a> {
         // Advance Motion dancer synchronously with exact musical beat clock!
         let dbeat = (beat - self.last_beat).max(0.0);
         if beat.floor() > self.last_beat.floor() {
-            self.beat_pulse = 0.65 + fever * 0.35;
+            self.beat_pulse = 0.72 + fever * 0.28;
+        }
+        // Kick right into an explosive street combo the instant Count-In finishes (Beat 4.0)!
+        if beat >= 4.0 && self.active_clip == "dance/groove" {
+            self.switch_clip("dance/streetlight_whip", 0.06);
         }
         self.last_beat = beat;
-        // Every dance clip is authored at 2.0s = 4 beats -> 0.5s per beat!
+        // Every dance clip is authored at 0.5 s per beat (4.0 s = 8 beats)!
         self.player.advance(dbeat * 0.5);
 
-        // Smooth musical camera sway — slightly wider sweep during Chorus & Finish Move!
-        let sway_amp = 10.0 + fever * 12.0 + if finish_active { 10.0 } else { 0.0 };
-        self.camera_yaw = -12.0 + (beat as f32 * 0.36).sin() * sway_amp + self.user_yaw_offset;
+        // Smooth musical camera sway — punchier sweep during Chorus & Finish Move!
+        let sway_amp = 10.0 + fever * 13.0 + if finish_active { 11.0 } else { 0.0 };
+        self.camera_yaw = -12.0 + (beat as f32 * 0.42).sin() * sway_amp + self.user_yaw_offset;
 
-        // Handle gameplay feedback events (SFX + Dance Choreography Switch + Particle Bursts!)
+        // Handle gameplay feedback events (SFX + Razor-Sharp Choreography Switch + Particle Bursts!)
         let dancer_x = w * 0.5;
         let dancer_floor_y = h * 0.662;
         for ev in events {
             match ev {
                 Event::ArrowHit(step) => {
                     audio.play_sfx(Sfx::Arrow(step as u8));
-                    self.beat_pulse = (self.beat_pulse + 0.16).min(1.0);
+                    self.beat_pulse = (self.beat_pulse + 0.20).min(1.0);
+                    // Snappy spark pop right beside the dancer on every single arrow hit!
+                    let side = if step % 2 == 0 { -1.0 } else { 1.0 };
+                    self.effects.burst(
+                        dancer_x + side * w * 0.06,
+                        dancer_floor_y - h * 0.19,
+                        self.skin.accent(),
+                        5,
+                        155.0,
+                        false,
+                    );
                 }
                 Event::ArrowWrong => {
                     audio.play_sfx(Sfx::Wrong);
                 }
                 Event::Judged(v, clip_id) => {
-                    self.switch_clip(clip_id, 0.18);
+                    // Ultra-crisp 0.06s beat-snapped choreography transition!
+                    self.switch_clip(clip_id, 0.06);
                     match v.grade {
                         Grade::Perfect => {
                             if v.finish_bonus {
@@ -606,7 +633,7 @@ impl<'a> App<'a> {
         } else if controls.hit(Button::B) {
             self.screen = Screen::Lobby;
             self.session = None;
-            self.switch_clip("dance/kickswing", 0.22);
+            self.switch_clip("dance/streetlight_whip", 0.12);
             audio.stop();
             audio.play_sfx(Sfx::UiMove);
         }
@@ -688,6 +715,7 @@ impl<'a> App<'a> {
                 w,
                 h,
                 self.skin,
+                &self.tracks,
                 self.selected_track,
                 self.selected_diff,
                 self.auto_demo,
@@ -826,14 +854,14 @@ fn configure_screenshot(
     match scene {
         "icon" => {
             app.skin = Skin::Ink;
-            app.switch_clip("dance/kickswing", 0.0);
+            app.switch_clip("dance/streetlight_whip", 0.0);
             app.player.seek(0.50);
             app.camera_yaw = -24.0;
             return Ok(Some(true));
         }
         "cover" => {
             app.skin = Skin::Ink;
-            app.switch_clip("dance/kickswing", 0.0);
+            app.switch_clip("dance/streetlight_whip", 0.0);
             app.player.seek(0.50);
             app.camera_yaw = -28.0;
             return Ok(Some(false));
@@ -842,42 +870,53 @@ fn configure_screenshot(
             app.screen = Screen::Lobby;
             app.selected_track = 0;
             app.selected_diff = 0;
-            app.switch_clip("dance/kickswing", 0.0);
+            app.switch_clip("dance/streetlight_whip", 0.0);
             app.player.seek(0.50);
             app.camera_yaw = -24.0;
         }
         "play_ink" | "play_neon" | "play_g1" | "play_mech" => {
-            let (track, diff_idx, default_skin, clip, seek_t, phrase_t) = match scene {
+            let (track_id, diff_idx, default_skin, clip, seek_t, phrase_t) = match scene {
                 "play_ink" => (
                     TrackId::InkWind,
                     1,
                     Skin::Ink,
-                    "dance/kickswing",
+                    "dance/streetlight_whip",
                     0.50,
                     5.65,
                 ),
-                "play_neon" => (TrackId::NeonPulse, 3, Skin::Neon, "dance/spin", 1.56, 6.10),
+                "play_neon" => (
+                    TrackId::NeonPulse,
+                    3,
+                    Skin::Neon,
+                    "dance/mengren_kick",
+                    1.00,
+                    6.10,
+                ),
                 "play_g1" => (
                     TrackId::HyperStage,
                     4,
                     Skin::G1,
                     "dance/finish_flare",
-                    1.08,
+                    0.26,
                     6.65,
                 ),
                 _ => (
                     TrackId::Streetlight,
                     2,
                     Skin::Mech,
-                    "dance/starjump",
-                    1.00,
+                    "dance/scissor_bounce",
+                    3.50,
                     5.40,
                 ),
             };
             if skin_arg.is_none() {
                 app.skin = default_skin;
             }
-            let mut session = Session::new(track, DIFFICULTIES[diff_idx], true);
+            let mut session = Session::new(
+                TrackMeta::from_builtin(track_id),
+                DIFFICULTIES[diff_idx],
+                true,
+            );
             // Simulate to mid-song Finish Move (phrase 7) or chorus phrase 4!
             let target_phrase = if scene == "play_g1" {
                 session.phrases.len() / 2
@@ -915,11 +954,15 @@ fn configure_screenshot(
             app.screen = Screen::Lobby;
             app.skin = Skin::Neon;
             app.picker = Some(Skin::G1.index());
-            app.switch_clip("dance/wave", 0.0);
-            app.player.seek(0.42);
+            app.switch_clip("dance/disco_fever", 0.0);
+            app.player.seek(0.50);
         }
         "results" => {
-            let mut session = Session::new(TrackId::Streetlight, DIFFICULTIES[3], true);
+            let mut session = Session::new(
+                TrackMeta::from_builtin(TrackId::Streetlight),
+                DIFFICULTIES[3],
+                true,
+            );
             let mut t = 0.0;
             while !session.finished && t < session.track.duration_sec() + 1.0 {
                 t += 1.0 / 60.0;
@@ -943,26 +986,27 @@ fn configure_screenshot(
 fn font_seed_text() -> &'static str {
     "舞动节拍选择曲目难度轻松热身青春律动劲舞风暴反转挑战巅峰舞台递进\
      路灯下的节拍墨韵电音霓虹劲舞夜音浪狂飙放克迪斯科国风电子经典俱乐部高能墨尔本\
-     水墨霓虹极简骨架机甲男女骨换肤形象墙演示模式开关开始热舞旋转视角退出暂停继续\
-     重新开始音频偏移返回选曲舞步律动待机街舞摇摆曳步滑步青春甩腿丝滑波浪点胯节拍\
-     疾风回旋太空滑步炫舞扫腿凌空跃动定格造型终极炫舞舞台结算节奏俏皮失误准度总分\
-     最高连击最长连准确率新纪录再跳一局观赏按空格红框反键请相反方向准备第拍敲全开\
-     炫舞必杀档按键升级方向键确认鼠标点击切换展开跟着进圈容错高畅快连技\
+     本地自定义音轨水墨霓虹极简骨架机甲男女骨换肤形象墙演示模式开关开始热舞旋转视角退出暂停继续\
+     重新开始音频偏移返回选曲舞步律动待机甩腿连招猛人暴风踢鬼步滑指天查尔斯顿扭跳机械震感卡点\
+     剪刀脚重拍跺定格爵士拍穿梭太空回旋电流波浪炸溜冰侧派对跟尖旋扫偶像元气交叉臂魔鬼伐踩\
+     终极炫舞凌空一字飓飓风谢幕庆功俏皮救场结算节奏失误准度总分最高连击最长准确率新纪录\
+     再跳一局观赏按空格红框反键请相反方向准备第拍敲全开必杀档按键升级方向确认鼠标点击切换展开跟着进圈容错高畅快技\
      ◀▶★☆·×—/():+-!%°?[]0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
     let lib = load_library()?;
-    let mut app = App::new(&lib);
 
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
     let mut size = if cfg!(feature = "gizlet-os") {
         (0, 0)
     } else {
         (1024, 768)
     };
     let mut screenshot_out: Option<CString> = None;
+    let mut screenshot_scene: Option<(String, Option<String>)> = None;
     let mut store_art_mode: Option<bool> = None;
+    let mut cli_music: Option<(PathBuf, Option<f64>, Option<String>)> = None;
     let mut flags = if cfg!(feature = "gizlet-os") {
         0
     } else {
@@ -971,28 +1015,72 @@ fn main() -> Result<(), Box<dyn Error>> {
             | rl::ConfigFlags::FLAG_MSAA_4X_HINT as u32
     };
 
-    if let Some(flag) = args.next() {
-        if flag != "--screenshot" {
-            return Err("Usage: dance-motion-gizlet [--screenshot OUT SCENE [skin] [WxH]]".into());
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--screenshot" => {
+                screenshot_out = Some(CString::new(args.next().ok_or("missing screenshot path")?)?);
+                let scene = args.next().unwrap_or_else(|| "lobby".to_string());
+                let skin_arg = args.next();
+                let dim_arg = args.next();
+                screenshot_scene = Some((scene, skin_arg));
+                if let Some(dim) = dim_arg {
+                    let (w, h) = dim.split_once('x').ok_or("expected WxH")?;
+                    size = (
+                        w.parse::<i32>()?.clamp(256, 3840),
+                        h.parse::<i32>()?.clamp(256, 2160),
+                    );
+                }
+                flags = rl::ConfigFlags::FLAG_WINDOW_HIDDEN as u32
+                    | rl::ConfigFlags::FLAG_MSAA_4X_HINT as u32;
+                break;
+            }
+            "--music" => {
+                let path = PathBuf::from(args.next().ok_or("missing path after --music")?);
+                let mut bpm = None;
+                let mut title = None;
+                while let Some(next_flag) = args.peek().map(String::as_str) {
+                    if next_flag == "--bpm" {
+                        args.next();
+                        bpm = Some(
+                            args.next()
+                                .ok_or("missing value after --bpm")?
+                                .parse::<f64>()?,
+                        );
+                    } else if next_flag == "--title" {
+                        args.next();
+                        title = Some(args.next().ok_or("missing value after --title")?);
+                    } else {
+                        break;
+                    }
+                }
+                cli_music = Some((path, bpm, title));
+            }
+            _ => {
+                return Err(
+                    "Usage: dance-motion-gizlet [--music FILE [--bpm N] [--title NAME]] [--screenshot OUT SCENE [skin] [WxH]]".into(),
+                );
+            }
         }
-        screenshot_out = Some(CString::new(args.next().ok_or("missing screenshot path")?)?);
-        let scene = args.next().unwrap_or_else(|| "lobby".to_string());
-        let skin_arg = args.next();
-        let dim_arg = args.next();
+    }
+
+    let tracks = if screenshot_out.is_some() {
+        TrackId::ALL
+            .into_iter()
+            .map(TrackMeta::from_builtin)
+            .collect()
+    } else {
+        load_track_catalog(cli_music)
+    };
+    let mut app = App::new(&lib, tracks);
+    if let Some((scene, skin_arg)) = screenshot_scene {
         store_art_mode = configure_screenshot(&mut app, &scene, skin_arg.as_deref())?;
-        if let Some(dim) = dim_arg {
-            let (w, h) = dim.split_once('x').ok_or("expected WxH")?;
-            size = (
-                w.parse::<i32>()?.clamp(256, 3840),
-                h.parse::<i32>()?.clamp(256, 2160),
-            );
-        } else if store_art_mode == Some(true) {
-            size = (512, 512);
-        } else if store_art_mode == Some(false) {
-            size = (1280, 720);
+        if size == (1024, 768) {
+            if store_art_mode == Some(true) {
+                size = (512, 512);
+            } else if store_art_mode == Some(false) {
+                size = (1280, 720);
+            }
         }
-        flags =
-            rl::ConfigFlags::FLAG_WINDOW_HIDDEN as u32 | rl::ConfigFlags::FLAG_MSAA_4X_HINT as u32;
     }
 
     let zh = !env::var("GIZLET_LANG")
@@ -1137,7 +1225,7 @@ mod tests {
     fn dance_pack_validates_with_motion_and_all_five_3d_meshes() {
         let lib = load_library().unwrap();
         let pack = lib.pack("dance").unwrap();
-        assert_eq!(pack.clips().len(), 14);
+        assert_eq!(pack.clips().len(), 23);
         for skin in [Skin::Mech, Skin::G1, Skin::Tesla, Skin::Male, Skin::Female] {
             let asset = models::Asset::load(skin).unwrap();
             assert!(asset.count > 0 && asset.faces > 0);
@@ -1161,10 +1249,11 @@ mod tests {
         assert!(!DIFFICULTIES[2].has_reverse);
         assert!(DIFFICULTIES[3].has_reverse && DIFFICULTIES[4].has_reverse);
 
-        for track in TrackId::ALL {
+        for track_id in TrackId::ALL {
+            let track = TrackMeta::from_builtin(track_id);
             let mut prev_avg = 0.0f32;
             for diff in DIFFICULTIES {
-                let chart = chart::build_chart(track, diff);
+                let chart = chart::build_chart(&track, diff);
                 assert!(chart.len() >= 12);
                 assert!(chart.iter().any(|p| p.finish_move));
                 let avg =
@@ -1182,9 +1271,10 @@ mod tests {
 
     #[test]
     fn auto_dance_clears_every_song_and_difficulty_with_s_rank() {
-        for track in TrackId::ALL {
+        for track_id in TrackId::ALL {
+            let track = TrackMeta::from_builtin(track_id);
             for diff in DIFFICULTIES {
-                let mut session = Session::new(track, diff, true);
+                let mut session = Session::new(track.clone(), diff, true);
                 let mut t = 0.0;
                 while !session.finished && t < track.duration_sec() + 2.0 {
                     t += 1.0 / 60.0;
@@ -1201,7 +1291,11 @@ mod tests {
     #[test]
     fn reverse_arrow_requires_opposite_key_and_wrong_key_policies_match_tier() {
         // Lv.1 keeps progress on wrong key so newcomers stay in the groove!
-        let mut easy = Session::new(TrackId::Streetlight, DIFFICULTIES[0], false);
+        let mut easy = Session::new(
+            TrackMeta::from_builtin(TrackId::Streetlight),
+            DIFFICULTIES[0],
+            false,
+        );
         let espb = easy.spb();
         easy.update(4.2 * espb, 0.016, &[], false);
         let ep = easy.current_phrase().unwrap().clone();
@@ -1212,7 +1306,11 @@ mod tests {
         assert_eq!(easy.entered, 1, "Lv.1 must keep entered progress on slip");
 
         // Lv.4 has Red Reverse arrows & resets bar on wrong key!
-        let mut session = Session::new(TrackId::NeonPulse, DIFFICULTIES[3], false);
+        let mut session = Session::new(
+            TrackMeta::from_builtin(TrackId::NeonPulse),
+            DIFFICULTIES[3],
+            false,
+        );
         let spb = session.spb();
         session.update(4.2 * spb, 0.016, &[], false);
         let phrase = session.current_phrase().unwrap().clone();

@@ -5,7 +5,8 @@ An Audition-style (**劲舞团**) arcade rhythm-dance Gizlet powered by **[gizle
 ## Highlights
 - **9 Iconic Motion Skins & Worlds**: Switch anytime between **Ink (水墨)**, **Neon (霓虹)**, **Chalk (极简)**, **Rig (骨架)**, **Mech (机甲)**, **Unitree G1**, **Tesla Optimus**, **Male Rig (男骨)**, and **Female Rig (女骨)** — 5 GPU-skinned 3D meshes + 4 stylized stickmen, each with its own procedural landscape and live water reflection.
 - **4 Beat-Locked Studio Dance Tracks**: High-energy club/funk/guofeng/bounce instrumentals (`115 / 124 / 126 / 130 BPM`) aligned to the sample-accurate 48 kHz audio mixer clock with `< 5 ms` drift.
-- **14 Grounded 4-Beat Dance Routines**: Authored in Figure Motion 1 format (`assets/dance.json`) with analytical 2-bone leg IK and grounded ankle pins, smoothly crossfaded on every judged phrase.
+- **23 Beat-Snapped 8-Beat Dance Combos**: Authored in Figure Motion 1 format (`assets/dance.json`) with analytical 2-bone IK, grounded ankle pins, hold-and-whip street-dance easing, half-beat kicks, leg whips, Running Man glides, Charleston twists, and 360° spins.
+- **Local Custom Music Support (Auto-BPM)**: Drop any `.mp3` / `.wav` / `.ogg` / `.flac` into `~/.dance-motion-gizlet/music/` (or run `./scripts/dev.sh run -- --music path/to/song.mp3 [--bpm 128]`) to test with your own local music automatically beat-synced!
 - **Accessible & Progressive 5-Tier Difficulty Ladder**: Relaxed 8-beat (2-bar) Audition phrasing — enter arrows on beats 1–7, then strike **Space / A** on the big Beat 8 snare!
   - **Lv.1 轻松热身 (Chill)**: 4 keys, 2–4 arrows, wrong key keeps progress, generous timing window
   - **Lv.2 青春律动 (Groove)**: 4 keys, 3–5 arrows, wrong key keeps progress

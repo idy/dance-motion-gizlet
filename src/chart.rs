@@ -1,7 +1,7 @@
 //! Authentic 劲舞团 (Audition-style) 8-beat phrase rhythm-dance chart generator,
 //! five progressive difficulty tiers (relaxed 4-key -> 6-key -> Red Reverse -> 8-key),
 //! forgiving timing judge, dance choreography selector, and save persistence.
-use crate::audio::TrackId;
+use crate::audio::TrackMeta;
 use crate::skin::Skin;
 use gizlet_device_input::Button;
 use serde::{Deserialize, Serialize};
@@ -243,30 +243,38 @@ fn next_rand(state: &mut u32) -> u32 {
     *state
 }
 
-const VERSE_MOVES: [(&str, &str, &str); 5] = [
-    ("dance/twostep", "街舞摇摆", "Two-Step"),
-    ("dance/wave", "丝滑波浪", "Body Wave"),
-    ("dance/hippop", "点胯节拍", "Hip Pop"),
-    ("dance/moonwalk", "太空滑步", "Moon Glide"),
-    ("dance/vogue", "定格造型", "Vogue Freeze"),
+const VERSE_MOVES: [(&str, &str, &str); 9] = [
+    ("dance/streetlight_whip", "路灯甩腿连招", "Streetlight Whip"),
+    ("dance/disco_fever", "复古迪斯科指天", "Disco Fever"),
+    ("dance/scissor_bounce", "剪刀脚青春跳", "Scissor Bounce"),
+    ("dance/heel_toe_funk", "脚跟脚尖放克", "Heel-Toe Funk"),
+    ("dance/idol_energy", "青春偶像元气舞", "Idol Energy"),
+    ("dance/skater_party", "溜冰侧滑派对", "Skater Party"),
+    ("dance/vogue_flash", "定格爵士连拍", "Vogue Flash"),
+    ("dance/cwalk_groove", "魔鬼步伐踩点", "C-Walk Groove"),
+    ("dance/wave_drop", "电流波浪炸点", "Wave Drop"),
 ];
 
-const CHORUS_MOVES: [(&str, &str, &str); 5] = [
-    ("dance/kickswing", "青春甩腿", "Youth Kick Swing"),
-    ("dance/shuffle", "曳步滑步", "Melbourne Shuffle"),
-    ("dance/spin", "疾风回旋", "Pirouette Spin"),
-    ("dance/windmill", "炫舞扫腿", "Crescent Sweep"),
-    ("dance/starjump", "凌空跃动", "Star Jump"),
+const CHORUS_MOVES: [(&str, &str, &str); 9] = [
+    ("dance/mengren_kick", "猛人舞暴风踢", "Fierce Kick Combo"),
+    ("dance/running_man_pro", "鬼步滑步连招", "Running Man Pro"),
+    ("dance/charleston_hop", "查尔斯顿扭腿跳", "Charleston Hop"),
+    ("dance/popping_lock", "机械震感卡点", "Popping & Lock"),
+    ("dance/hiphop_stomp", "街舞重拍跺步", "Hip-Hop Stomp"),
+    ("dance/shuffle_glide", "电音曳步穿梭", "Shuffle Glide"),
+    ("dance/cross_whip", "交叉滑步甩臂", "Cross Whip"),
+    ("dance/moonwalk_turn", "太空滑步回旋", "Moonwalk 360"),
+    ("dance/windmill_sweep", "旋风扫腿连击", "Windmill Sweep"),
 ];
 
-pub fn build_chart(track: TrackId, diff: Difficulty) -> Vec<Phrase> {
-    let total_beats = track.bars() as f64 * 4.0;
+pub fn build_chart(track: &TrackMeta, diff: Difficulty) -> Vec<Phrase> {
+    let total_beats = track.bars as f64 * 4.0;
     // Bar 0 (4 beats) = Count-in; Last bar (4 beats) = Victory outro; each phrase = 8 beats (2 bars)!
     let playable_beats = (total_beats - 8.0).max(PHRASE_BEATS);
     let count = (playable_beats / PHRASE_BEATS).floor() as usize;
 
     let mut seed = 0xDACE_0001u32
-        ^ (track.index() as u32 + 1).wrapping_mul(0x9E37_79B9)
+        ^ (track.seed_index as u32 + 1).wrapping_mul(0x9E37_79B9)
         ^ (diff.index as u32 + 1).wrapping_mul(0x85EB_CA6B);
     let pool = diff.pool();
     let mut phrases = Vec::with_capacity(count);
@@ -323,15 +331,23 @@ pub fn build_chart(track: TrackId, diff: Difficulty) -> Vec<Phrase> {
         }
 
         let (clip_id, move_zh, move_en) = if finish_move {
-            (
-                "dance/finish_flare",
-                "终极炫舞 · 凌空回旋",
-                "FINISH · Sky Flare",
-            )
+            if k + 1 == count {
+                (
+                    "dance/finish_storm",
+                    "终极炫舞 · 飓风连转",
+                    "FINISH · Storm 360",
+                )
+            } else {
+                (
+                    "dance/finish_flare",
+                    "终极炫舞 · 凌空一字",
+                    "FINISH · Sky Flare",
+                )
+            }
         } else if chorus {
-            CHORUS_MOVES[(k + track.index()) % CHORUS_MOVES.len()]
+            CHORUS_MOVES[(k + track.seed_index) % CHORUS_MOVES.len()]
         } else {
-            VERSE_MOVES[(k + track.index()) % VERSE_MOVES.len()]
+            VERSE_MOVES[(k + track.seed_index) % VERSE_MOVES.len()]
         };
 
         phrases.push(Phrase {
@@ -421,7 +437,7 @@ pub enum Event {
 }
 
 pub struct Session {
-    pub track: TrackId,
+    pub track: TrackMeta,
     pub diff: Difficulty,
     pub phrases: Vec<Phrase>,
     pub auto: bool,
@@ -450,8 +466,8 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(track: TrackId, diff: Difficulty, auto: bool) -> Self {
-        let phrases = build_chart(track, diff);
+    pub fn new(track: TrackMeta, diff: Difficulty, auto: bool) -> Self {
+        let phrases = build_chart(&track, diff);
         Self {
             track,
             diff,
@@ -483,7 +499,7 @@ impl Session {
     }
 
     pub fn spb(&self) -> f64 {
-        60.0 / self.track.bpm()
+        60.0 / self.track.bpm
     }
 
     pub fn current_phrase(&self) -> Option<&Phrase> {
@@ -640,7 +656,7 @@ impl Session {
         let mut events = Vec::new();
         self.song_time = song_time.max(0.0);
         let spb = self.spb();
-        self.beat = self.song_time / spb;
+        self.beat = ((self.song_time - self.track.offset_sec) / spb).max(0.0);
         self.shake_timer = (self.shake_timer - dt).max(0.0);
         self.flash_timer = (self.flash_timer - dt * 2.6).max(0.0);
         self.orb_hit_flash = (self.orb_hit_flash - dt * 3.0).max(0.0);
@@ -686,7 +702,7 @@ impl Session {
         let target_beat = self
             .target_beat()
             .unwrap_or(phrase.start_beat + STRIKE_OFFSET);
-        let target_sec = target_beat * spb;
+        let target_sec = self.track.offset_sec + target_beat * spb;
         let late_limit = (0.340 + self.diff.window_bonus * 1.2).max(0.270);
 
         if self.auto {
@@ -810,15 +826,15 @@ impl SaveData {
         }
     }
 
-    pub fn key(track: TrackId, diff_idx: usize) -> String {
-        format!("{}-lv{}", track.index(), diff_idx + 1)
+    pub fn key(track: &TrackMeta, diff_idx: usize) -> String {
+        format!("{}-lv{}", track.id_key, diff_idx + 1)
     }
 
     pub fn record_run(&mut self, session: &Session) -> bool {
         if session.auto {
             return false;
         }
-        let k = Self::key(session.track, session.diff.index);
+        let k = Self::key(&session.track, session.diff.index);
         let prev = self.records.get(&k).map(|r| r.score).unwrap_or(0);
         if session.score > prev {
             self.records.insert(

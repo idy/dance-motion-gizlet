@@ -3,7 +3,7 @@
 //! sunburst judgments, and desktop keyboard/mouse + Gizlet handheld parity).
 use crate::{
     art::{disk, line},
-    audio::TrackId,
+    audio::TrackMeta,
     chart::{Cue, Grade, SaveData, Session, StepArrow, DIFFICULTIES, PHRASE_BEATS, STRIKE_OFFSET},
     skin::{blend, faded, point, rect, rgb, rgba, Skin, INK, PAPER, RED},
 };
@@ -240,7 +240,7 @@ fn lobby_geo(w: f32, h: f32) -> LobbyGeo {
     let track_h = (h * 0.082).clamp(48. * k, 62. * k);
     let track_gap = 9. * k;
     let track_y = 82. * k;
-    let diff_y = track_y + TrackId::ALL.len() as f32 * (track_h + track_gap) + 28. * k;
+    let diff_y = track_y + 4.0 * (track_h + track_gap) + 28. * k;
     let diff_gap = 7. * k;
     let diff_w = (track_w - diff_gap * 4.0) / 5.0;
     let diff_h = 50. * k;
@@ -283,12 +283,29 @@ fn lobby_geo(w: f32, h: f32) -> LobbyGeo {
     }
 }
 
-pub fn hit_test_lobby(w: f32, h: f32, mx: f32, my: f32) -> Option<LobbyAction> {
+fn track_window(total: usize, selected: usize) -> (usize, usize) {
+    let max_vis = 4usize;
+    if total <= max_vis {
+        return (0, total);
+    }
+    let start = selected.saturating_sub(1).min(total - max_vis);
+    (start, start + max_vis)
+}
+
+pub fn hit_test_lobby(
+    w: f32,
+    h: f32,
+    track_count: usize,
+    selected_track: usize,
+    mx: f32,
+    my: f32,
+) -> Option<LobbyAction> {
     let g = lobby_geo(w, h);
-    for i in 0..TrackId::ALL.len() {
-        let ry = g.track_y + i as f32 * (g.track_h + g.track_gap);
+    let (win_start, win_end) = track_window(track_count, selected_track);
+    for (slot, idx) in (win_start..win_end).enumerate() {
+        let ry = g.track_y + slot as f32 * (g.track_h + g.track_gap);
         if hit_rect(mx, my, g.track_x, ry, g.track_w + 22. * g.k, g.track_h) {
-            return Some(LobbyAction::SelectTrack(i));
+            return Some(LobbyAction::SelectTrack(idx));
         }
     }
     for i in 0..DIFFICULTIES.len() {
@@ -344,11 +361,13 @@ pub fn hit_test_lobby(w: f32, h: f32, mx: f32, my: f32) -> Option<LobbyAction> {
     None
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw_lobby(
     ui: &mut Painter,
     w: f32,
     h: f32,
     skin: Skin,
+    tracks: &[TrackMeta],
     selected_track: usize,
     selected_diff: usize,
     auto_demo: bool,
@@ -423,7 +442,9 @@ pub fn draw_lobby(
         );
     }
 
-    for (i, track) in TrackId::ALL.into_iter().enumerate() {
+    let (win_start, win_end) = track_window(tracks.len(), selected_track);
+    for (slot, i) in (win_start..win_end).enumerate() {
+        let track = &tracks[i];
         let active = i == selected_track;
         let pop_x = if active {
             14. * k + pulse * 4. * k
@@ -431,7 +452,7 @@ pub fn draw_lobby(
             0.0
         };
         let rx = g.track_x + pop_x;
-        let ry = g.track_y + i as f32 * (g.track_h + g.track_gap);
+        let ry = g.track_y + slot as f32 * (g.track_h + g.track_gap);
         let rw = g.track_w + if active { 10. * k } else { -8. * k };
         let skew = 11. * k;
 
@@ -480,7 +501,20 @@ pub fn draw_lobby(
             if active { PAPER } else { faded(PAPER, 210) },
         );
         ui.text_mid(
-            &format!("{}  ·  {:.0} BPM", track.vibe(zh), track.bpm()),
+            &format!(
+                "{}{}  ·  {:.0} BPM",
+                if track.is_local {
+                    if zh {
+                        "[本地] "
+                    } else {
+                        "[LOCAL] "
+                    }
+                } else {
+                    ""
+                },
+                track.vibe(zh),
+                track.bpm
+            ),
             rx + 22. * k,
             ry + g.track_h * 0.72,
             12.2 * k,
@@ -996,7 +1030,7 @@ pub fn draw_play_hud(
         on_accent(accent),
     );
     ui.text_mid(
-        &format!("{:.0} BPM", session.track.bpm()),
+        &format!("{:.0} BPM", session.track.bpm),
         pad + pill_w + 14. * k,
         sub_y,
         13.5 * k,

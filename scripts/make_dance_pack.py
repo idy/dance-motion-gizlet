@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Author 14 biomechanically grounded, beat-synced 4-beat dance clips for Figure Motion 1.
+"""Author 23 high-energy, beat-snapped 8-beat street/disco/k-pop dance combos for Figure Motion 1.
 
-Every clip uses exact Figure Motion 1 bone lengths, analytical 2-bone leg IK with
-grounded ankle pins (y = 0.069 m when planted), hip/chest contrapposto, overlapping
-arm/wrist follow-through, and musical downbeat bounce on a 4-beat (2.0 s @ 120 BPM) grid.
+Unlike soft sinusoidal loops, every routine uses a musical keyframe sequencer with
+snappy "hold-and-whip" beat-quantized easing (crisp lock on each beat, fast kinetic
+transition with subtle overshoot into the next beat), 8th-note double-time hits,
+analytical 2-bone leg & arm IK, grounded ankle pins (y = 0.069 m), hip/chest
+contrapposto, iconic leg whips, Running Man glides, Charleston twists, and 360° turns!
 """
 from __future__ import annotations
 
@@ -47,14 +49,6 @@ def v_dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def v_cross(a, b):
-    return [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-
-
 def v_len(a):
     return math.sqrt(v_dot(a, a))
 
@@ -82,8 +76,11 @@ def rot_z(v, a):
 
 
 def euler_vec(v, pitch=0.0, yaw=0.0, roll=0.0):
-    # Apply local pitch (X), roll (Z), then yaw (Y)
     return rot_y(rot_z(rot_x(v, pitch), roll), yaw)
+
+
+def clamp(x, lo, hi):
+    return max(lo, min(hi, x))
 
 
 def lerp(a, b, t):
@@ -94,29 +91,11 @@ def v_lerp(a, b, t):
     return [lerp(a[i], b[i], t) for i in range(3)]
 
 
-def clamp(x, lo, hi):
-    return max(lo, min(hi, x))
-
-
-def smoothstep(t):
-    t = clamp(t, 0.0, 1.0)
-    return t * t * (3.0 - 2.0 * t)
-
-
-def beat_bounce(beat: float) -> float:
-    """Natural dance groove dip: crisp drop on each integer beat, buoyant rise on '&'."""
-    frac = beat % 1.0
-    # Lowest right around frac=0.08, highest around frac=0.55
-    return 0.5 - 0.5 * math.cos(TAU * (frac - 0.06))
-
-
 def solve_two_bone(base, target, l1, l2, pole):
-    """Exact 2-bone analytical IK matching Figure Motion 1's reach solver."""
     delta = v_sub(target, base)
     dist = v_len(delta)
     axis = v_norm(delta, (0.0, -1.0, 0.0))
     span = clamp(dist, abs(l1 - l2) + 1e-4, l1 + l2 - 1e-4)
-    # Project pole perpendicular to axis
     proj = v_sub(pole, v_mul(axis, v_dot(pole, axis)))
     if v_len(proj) < 1e-5:
         fallback = [1.0, 0.0, 0.0] if abs(axis[2]) > 0.95 else [0.0, 0.0, 1.0]
@@ -130,7 +109,6 @@ def solve_two_bone(base, target, l1, l2, pole):
 
 
 def solve_arm_ik(shoulder, hand_target, elbow_pole, hand_dir=None):
-    """2-bone arm IK (shoulder->elbow->wrist) plus expressive hand tip."""
     elbow, wrist = solve_two_bone(shoulder, hand_target, LENGTHS[6], LENGTHS[7], elbow_pole)
     if hand_dir is None:
         hand_dir = v_norm(v_sub(wrist, elbow), (0.0, -1.0, 0.0))
@@ -140,132 +118,256 @@ def solve_arm_ik(shoulder, hand_target, elbow_pole, hand_dir=None):
     return elbow, wrist, hand
 
 
-def build_pose(
-    *,
-    root=(0.0, 0.89, 0.0),
-    body_yaw=0.0,
-    pelvis_yaw=0.0,
-    pelvis_roll=0.0,
-    pelvis_pitch=0.0,
-    chest_yaw=0.0,
-    chest_roll=0.0,
-    chest_pitch=0.0,
-    head_yaw=0.0,
-    head_roll=0.0,
-    head_pitch=0.0,
-    shrug_l=0.0,
-    shrug_r=0.0,
-    # Targets in body-local space (before body_yaw around origin, relative to root XZ or world)
-    foot_l=(0.14, FLOOR_Y, 0.04),
-    foot_r=(-0.14, FLOOR_Y, -0.04),
-    pin_l=True,
-    pin_r=True,
-    knee_pole_l=(0.22, 0.0, 1.0),
-    knee_pole_r=(-0.22, 0.0, 1.0),
-    toe_pitch_l=-0.34,
-    toe_pitch_r=-0.34,
-    foot_yaw_l=0.14,
-    foot_yaw_r=-0.14,
-    # Wrist targets in chest-relative local coordinates (rotated by body_yaw + chest_yaw)
-    wrist_l=(0.30, -0.22, 0.16),
-    wrist_r=(-0.30, -0.22, 0.16),
-    elbow_pole_l=(0.75, -0.55, -0.35),
-    elbow_pole_r=(-0.75, -0.55, -0.35),
-    hand_flare_l=(0.15, -0.15, 0.25),
-    hand_flare_r=(-0.15, -0.15, 0.25),
-):
-    """Construct all 21 joints with exact bone lengths, then emit Figure Motion 1 frame."""
-    p = [[0.0, 0.0, 0.0] for _ in range(21)]
+# =====================================================================
+# MODULAR POSE SPEC & SNAPPY BEAT-LOCKED INTERPOLATOR (卡点引擎!)
+# =====================================================================
 
-    # Root in world space
-    r = rot_y(list(root), body_yaw)
-    p[0] = r
+DEFAULT_POSE = {
+    "root": [0.0, 0.875, 0.0],
+    "body_yaw": 0.0,
+    "pelvis_yaw": 0.0,
+    "pelvis_roll": 0.0,
+    "pelvis_pitch": 0.0,
+    "chest_yaw": 0.0,
+    "chest_roll": 0.0,
+    "chest_pitch": 0.05,
+    "head_yaw": 0.0,
+    "head_roll": 0.0,
+    "head_pitch": -0.04,
+    "shrug_l": 0.0,
+    "shrug_r": 0.0,
+    "foot_l": [0.155, FLOOR_Y, 0.035],
+    "foot_r": [-0.155, FLOOR_Y, -0.035],
+    "knee_pole_l": [0.24, 0.0, 1.0],
+    "knee_pole_r": [-0.24, 0.0, 1.0],
+    "toe_pitch_l": -0.34,
+    "toe_pitch_r": -0.34,
+    "foot_yaw_l": 0.14,
+    "foot_yaw_r": -0.14,
+    "wrist_l": [0.30, -0.14, 0.22],
+    "wrist_r": [-0.30, -0.14, 0.22],
+    "elbow_pole_l": [0.80, -0.45, -0.40],
+    "elbow_pole_r": [-0.80, -0.45, -0.40],
+    "hand_flare_l": [0.15, -0.10, 0.25],
+    "hand_flare_r": [-0.15, -0.10, 0.25],
+}
 
-    # Spine & chest
-    total_pelvis_yaw = body_yaw + pelvis_yaw
-    total_chest_yaw = body_yaw + pelvis_yaw + chest_yaw
 
-    spine_dir = v_norm(euler_vec([0.0, 1.0, 0.0], pelvis_pitch * 0.5 + chest_pitch * 0.4, total_pelvis_yaw, pelvis_roll * 0.5 + chest_roll * 0.4))
-    p[1] = v_add(p[0], v_mul(spine_dir, LENGTHS[1]))
+def pose(**overrides):
+    p = {k: (list(v) if isinstance(v, list) else v) for k, v in DEFAULT_POSE.items()}
+    for k, v in overrides.items():
+        p[k] = list(v) if isinstance(v, (list, tuple)) else v
+    return p
 
-    chest_dir = v_norm(euler_vec([0.0, 1.0, 0.0], chest_pitch, total_chest_yaw, chest_roll))
-    p[2] = v_add(p[1], v_mul(chest_dir, LENGTHS[2]))
 
-    # Neck & head
-    neck_dir = v_norm(euler_vec([0.0, 1.0, 0.0], chest_pitch * 0.4 + head_pitch * 0.4, total_chest_yaw + head_yaw * 0.4, chest_roll * 0.3 + head_roll * 0.4))
-    p[3] = v_add(p[2], v_mul(neck_dir, LENGTHS[3]))
+def merge_pose(base, *layers, **overrides):
+    p = {k: (list(v) if isinstance(v, list) else v) for k, v in base.items()}
+    for layer in layers:
+        for k, v in layer.items():
+            p[k] = list(v) if isinstance(v, (list, tuple)) else v
+    for k, v in overrides.items():
+        p[k] = list(v) if isinstance(v, (list, tuple)) else v
+    return p
 
-    head_dir = v_norm(euler_vec([0.0, 1.0, 0.0], head_pitch, total_chest_yaw + head_yaw, head_roll))
-    p[4] = v_add(p[3], v_mul(head_dir, LENGTHS[4]))
 
-    # Shoulders
-    sh_l_dir = v_norm(euler_vec([1.0, shrug_l, 0.0], chest_pitch * 0.2, total_chest_yaw, chest_roll))
-    sh_r_dir = v_norm(euler_vec([-1.0, shrug_r, 0.0], chest_pitch * 0.2, total_chest_yaw, chest_roll))
-    p[5] = v_add(p[2], v_mul(sh_l_dir, LENGTHS[5]))
-    p[9] = v_add(p[2], v_mul(sh_r_dir, LENGTHS[9]))
+def mirror_pose(src):
+    """Exact anatomical left-right mirror of any pose dict for instant symmetric choreography!"""
+    p = {k: (list(v) if isinstance(v, list) else v) for k, v in src.items()}
+    p["root"] = [-src["root"][0], src["root"][1], src["root"][2]]
+    for k in ("body_yaw", "pelvis_yaw", "pelvis_roll", "chest_yaw", "chest_roll", "head_yaw", "head_roll"):
+        p[k] = -src[k]
+    p["shrug_l"], p["shrug_r"] = src["shrug_r"], src["shrug_l"]
+    p["foot_l"] = [-src["foot_r"][0], src["foot_r"][1], src["foot_r"][2]]
+    p["foot_r"] = [-src["foot_l"][0], src["foot_l"][1], src["foot_l"][2]]
+    p["knee_pole_l"] = [-src["knee_pole_r"][0], src["knee_pole_r"][1], src["knee_pole_r"][2]]
+    p["knee_pole_r"] = [-src["knee_pole_l"][0], src["knee_pole_l"][1], src["knee_pole_l"][2]]
+    p["toe_pitch_l"], p["toe_pitch_r"] = src["toe_pitch_r"], src["toe_pitch_l"]
+    p["foot_yaw_l"], p["foot_yaw_r"] = -src["foot_yaw_r"], -src["foot_yaw_l"]
+    p["wrist_l"] = [-src["wrist_r"][0], src["wrist_r"][1], src["wrist_r"][2]]
+    p["wrist_r"] = [-src["wrist_l"][0], src["wrist_l"][1], src["wrist_l"][2]]
+    p["elbow_pole_l"] = [-src["elbow_pole_r"][0], src["elbow_pole_r"][1], src["elbow_pole_r"][2]]
+    p["elbow_pole_r"] = [-src["elbow_pole_l"][0], src["elbow_pole_l"][1], src["elbow_pole_l"][2]]
+    p["hand_flare_l"] = [-src["hand_flare_r"][0], src["hand_flare_r"][1], src["hand_flare_r"][2]]
+    p["hand_flare_r"] = [-src["hand_flare_l"][0], src["hand_flare_l"][1], src["hand_flare_l"][2]]
+    return p
 
-    # Arms via 2-bone IK in chest space
-    wl_world = v_add(p[2], euler_vec(list(wrist_l), chest_pitch * 0.35, total_chest_yaw, chest_roll * 0.35))
-    wr_world = v_add(p[2], euler_vec(list(wrist_r), chest_pitch * 0.35, total_chest_yaw, chest_roll * 0.35))
-    epl_world = rot_y(list(elbow_pole_l), total_chest_yaw)
-    epr_world = rot_y(list(elbow_pole_r), total_chest_yaw)
-    hfl_world = rot_y(list(hand_flare_l), total_chest_yaw)
-    hfr_world = rot_y(list(hand_flare_r), total_chest_yaw)
 
-    el_l, wr_l, ha_l = solve_arm_ik(p[5], wl_world, epl_world, v_add(v_sub(wl_world, p[5]), hfl_world))
-    el_r, wr_r, ha_r = solve_arm_ik(p[9], wr_world, epr_world, v_add(v_sub(wr_world, p[9]), hfr_world))
-    p[6], p[7], p[8] = el_l, wr_l, ha_l
-    p[10], p[11], p[12] = el_r, wr_r, ha_r
+def snap_ease(t: float, hold: float = 0.28, overshoot: float = 0.09) -> float:
+    """Street-dance 卡点 easing: briefly locks/hits beat pose, then whips briskly with crisp snap!"""
+    if t <= hold:
+        # Subtle elastic settle/rebound on the beat so the dancer feels alive, not dead-frozen
+        return -0.035 * math.sin((t / max(hold, 1e-4)) * math.pi)
+    u = clamp((t - hold) / max(1.0 - hold, 1e-4), 0.0, 1.0)
+    # Fast whip S-curve with subtle athletic pop overshoot near arrival
+    c1 = 1.70158 * (overshoot / 0.10)
+    c3 = c1 + 1.0
+    if u < 0.5:
+        return 0.5 * (2.0 * u) ** 3
+    q = u - 1.0
+    return 1.0 + c3 * (q ** 3) + c1 * (q ** 2)
 
-    # Hips
-    hip_l_dir = v_norm(euler_vec([1.0, -0.04, 0.0], pelvis_pitch * 0.2, total_pelvis_yaw, pelvis_roll))
-    hip_r_dir = v_norm(euler_vec([-1.0, -0.04, 0.0], pelvis_pitch * 0.2, total_pelvis_yaw, pelvis_roll))
-    p[13] = v_add(p[0], v_mul(hip_l_dir, LENGTHS[13]))
-    p[17] = v_add(p[0], v_mul(hip_r_dir, LENGTHS[17]))
 
-    # Feet & knees via 2-bone IK
-    fl_world = rot_y(list(foot_l), body_yaw)
-    fr_world = rot_y(list(foot_r), body_yaw)
-    kpl_world = rot_y(list(knee_pole_l), total_pelvis_yaw)
-    kpr_world = rot_y(list(knee_pole_r), total_pelvis_yaw)
+def interp_pose(a, b, t, hold=0.28, overshoot=0.09, linear_yaw=False):
+    w = snap_ease(t, hold=hold, overshoot=overshoot)
+    out = {}
+    for k in DEFAULT_POSE:
+        va, vb = a[k], b[k]
+        if k == "body_yaw" and linear_yaw:
+            # Smooth continuous spin without overshoot recoil
+            u = clamp(t, 0.0, 1.0)
+            u = u * u * (3.0 - 2.0 * u)
+            out[k] = lerp(va, vb, u)
+        elif isinstance(va, list):
+            vec = [lerp(va[i], vb[i], w) for i in range(3)]
+            # Never allow feet to dip below floor during overshoot!
+            if k in ("foot_l", "foot_r"):
+                vec[1] = max(FLOOR_Y, vec[1])
+                # Natural mid-air arc lift when a foot travels horizontally between planted spots
+                horiz = math.hypot(vb[0] - va[0], vb[2] - va[2])
+                if horiz > 0.16 and va[1] < FLOOR_Y + 0.03 and vb[1] < FLOOR_Y + 0.03:
+                    arc = math.sin(clamp((t - hold) / max(1.0 - hold, 1e-4), 0.0, 1.0) * math.pi)
+                    vec[1] += min(0.11, horiz * 0.28) * arc
+            out[k] = vec
+        else:
+            out[k] = lerp(va, vb, w)
+    return out
 
-    kn_l, an_l = solve_two_bone(p[13], fl_world, LENGTHS[14], LENGTHS[15], kpl_world)
-    kn_r, an_r = solve_two_bone(p[17], fr_world, LENGTHS[18], LENGTHS[19], kpr_world)
-    p[14], p[15] = kn_l, an_l
-    p[18], p[19] = kn_r, an_r
 
-    # Toes: grounded flat on y≈0.01 when pinned, else pitched naturally
-    toe_l_dir = v_norm(rot_y(rot_x([0.0, 0.0, 1.0], -toe_pitch_l), body_yaw + foot_yaw_l))
-    toe_r_dir = v_norm(rot_y(rot_x([0.0, 0.0, 1.0], -toe_pitch_r), body_yaw + foot_yaw_r))
-    p[16] = v_add(p[15], v_mul(toe_l_dir, LENGTHS[16]))
-    p[20] = v_add(p[19], v_mul(toe_r_dir, LENGTHS[20]))
+def emit_frame(p):
+    """Solve 21 exact Figure Motion 1 joint positions + pins from a Pose dict."""
+    j = [[0.0, 0.0, 0.0] for _ in range(21)]
+    body_yaw = p["body_yaw"]
+    r = rot_y(p["root"], body_yaw)
+    j[0] = r
 
-    # Ensure root height never lets a grounded foot sink below FLOOR_Y
-    dirs = [v_norm(v_sub(p[i], p[PARENTS[i]])) for i in range(1, 21)]
+    total_pelvis_yaw = body_yaw + p["pelvis_yaw"]
+    total_chest_yaw = body_yaw + p["pelvis_yaw"] + p["chest_yaw"]
+
+    spine_dir = v_norm(euler_vec(
+        [0.0, 1.0, 0.0],
+        p["pelvis_pitch"] * 0.5 + p["chest_pitch"] * 0.4,
+        total_pelvis_yaw,
+        p["pelvis_roll"] * 0.5 + p["chest_roll"] * 0.4,
+    ))
+    j[1] = v_add(j[0], v_mul(spine_dir, LENGTHS[1]))
+
+    chest_dir = v_norm(euler_vec([0.0, 1.0, 0.0], p["chest_pitch"], total_chest_yaw, p["chest_roll"]))
+    j[2] = v_add(j[1], v_mul(chest_dir, LENGTHS[2]))
+
+    neck_dir = v_norm(euler_vec(
+        [0.0, 1.0, 0.0],
+        p["chest_pitch"] * 0.4 + p["head_pitch"] * 0.4,
+        total_chest_yaw + p["head_yaw"] * 0.4,
+        p["chest_roll"] * 0.3 + p["head_roll"] * 0.4,
+    ))
+    j[3] = v_add(j[2], v_mul(neck_dir, LENGTHS[3]))
+
+    head_dir = v_norm(euler_vec([0.0, 1.0, 0.0], p["head_pitch"], total_chest_yaw + p["head_yaw"], p["head_roll"]))
+    j[4] = v_add(j[3], v_mul(head_dir, LENGTHS[4]))
+
+    sh_l_dir = v_norm(euler_vec([1.0, p["shrug_l"], 0.0], p["chest_pitch"] * 0.2, total_chest_yaw, p["chest_roll"]))
+    sh_r_dir = v_norm(euler_vec([-1.0, p["shrug_r"], 0.0], p["chest_pitch"] * 0.2, total_chest_yaw, p["chest_roll"]))
+    j[5] = v_add(j[2], v_mul(sh_l_dir, LENGTHS[5]))
+    j[9] = v_add(j[2], v_mul(sh_r_dir, LENGTHS[9]))
+
+    wl_world = v_add(j[2], euler_vec(p["wrist_l"], p["chest_pitch"] * 0.35, total_chest_yaw, p["chest_roll"] * 0.35))
+    wr_world = v_add(j[2], euler_vec(p["wrist_r"], p["chest_pitch"] * 0.35, total_chest_yaw, p["chest_roll"] * 0.35))
+    epl_world = rot_y(p["elbow_pole_l"], total_chest_yaw)
+    epr_world = rot_y(p["elbow_pole_r"], total_chest_yaw)
+    hfl_world = rot_y(p["hand_flare_l"], total_chest_yaw)
+    hfr_world = rot_y(p["hand_flare_r"], total_chest_yaw)
+
+    el_l, wr_l, ha_l = solve_arm_ik(j[5], wl_world, epl_world, v_add(v_sub(wl_world, j[5]), hfl_world))
+    el_r, wr_r, ha_r = solve_arm_ik(j[9], wr_world, epr_world, v_add(v_sub(wr_world, j[9]), hfr_world))
+    j[6], j[7], j[8] = el_l, wr_l, ha_l
+    j[10], j[11], j[12] = el_r, wr_r, ha_r
+
+    hip_l_dir = v_norm(euler_vec([1.0, -0.04, 0.0], p["pelvis_pitch"] * 0.2, total_pelvis_yaw, p["pelvis_roll"]))
+    hip_r_dir = v_norm(euler_vec([-1.0, -0.04, 0.0], p["pelvis_pitch"] * 0.2, total_pelvis_yaw, p["pelvis_roll"]))
+    j[13] = v_add(j[0], v_mul(hip_l_dir, LENGTHS[13]))
+    j[17] = v_add(j[0], v_mul(hip_r_dir, LENGTHS[17]))
+
+    fl_world = rot_y(p["foot_l"], body_yaw)
+    fr_world = rot_y(p["foot_r"], body_yaw)
+    kpl_world = rot_y(p["knee_pole_l"], total_pelvis_yaw)
+    kpr_world = rot_y(p["knee_pole_r"], total_pelvis_yaw)
+
+    kn_l, an_l = solve_two_bone(j[13], fl_world, LENGTHS[14], LENGTHS[15], kpl_world)
+    kn_r, an_r = solve_two_bone(j[17], fr_world, LENGTHS[18], LENGTHS[19], kpr_world)
+    j[14], j[15] = kn_l, an_l
+    j[18], j[19] = kn_r, an_r
+
+    toe_l_dir = v_norm(rot_y(rot_x([0.0, 0.0, 1.0], -p["toe_pitch_l"]), body_yaw + p["foot_yaw_l"]))
+    toe_r_dir = v_norm(rot_y(rot_x([0.0, 0.0, 1.0], -p["toe_pitch_r"]), body_yaw + p["foot_yaw_r"]))
+    j[16] = v_add(j[15], v_mul(toe_l_dir, LENGTHS[16]))
+    j[20] = v_add(j[19], v_mul(toe_r_dir, LENGTHS[20]))
+
+    dirs = [v_norm(v_sub(j[i], j[PARENTS[i]])) for i in range(1, 21)]
     pins = {}
-    if pin_l:
+    if fl_world[1] <= FLOOR_Y + 0.025:
         pins["L"] = [round(v, 5) for v in an_l]
-    if pin_r:
+    if fr_world[1] <= FLOOR_Y + 0.025:
         pins["R"] = [round(v, 5) for v in an_r]
-    return p[0], dirs, pins
+    return j[0], dirs, pins
 
 
-def make_clip(cid: str, name: str, fn, duration: float = 2.0, loop: bool = True, steps: int = 32):
-    """Sample a procedural 4-beat dance function into a Figure Motion 1 clip."""
+def build_combo_clip(
+    cid: str,
+    name: str,
+    keys: list[tuple[float, dict]],
+    total_beats: float = 8.0,
+    steps_per_beat: int = 8,
+    hold: float = 0.28,
+    overshoot: float = 0.09,
+    loop: bool = True,
+    add_micro_bounce: bool = True,
+):
+    """Compile a beat-timed sequence of street-dance poses into a razor-sharp Figure Motion 1 clip."""
+    # Ensure keys start at 0.0 and close cleanly at total_beats
+    seq = sorted(keys, key=lambda kv: kv[0])
+    if seq[0][0] > 0.0:
+        seq.insert(0, (0.0, seq[0][1]))
+    if seq[-1][0] < total_beats:
+        seq.append((total_beats, seq[0][1] if loop else seq[-1][1]))
+
+    duration = total_beats * 0.5  # 2.0 s per 4 beats -> 4.0 s per 8 beats @ 120 BPM
+    total_steps = int(round(total_beats * steps_per_beat))
     frames = []
-    for i in range(steps + 1):
-        u = i / steps  # 0..1 across 4 beats
-        t = round(u * duration, 5)
-        beat = u * 4.0
-        root, dirs, pins = fn(u, beat)
+
+    for s in range(total_steps + 1):
+        beat = (s / total_steps) * total_beats
+        t_sec = round((s / total_steps) * duration, 5)
+        # Find active segment
+        idx = 0
+        for i in range(len(seq) - 1):
+            if beat >= seq[i][0]:
+                idx = i
+        b0, p0 = seq[idx]
+        b1, p1 = seq[min(idx + 1, len(seq) - 1)]
+        seg_t = 0.0 if b1 <= b0 else clamp((beat - b0) / (b1 - b0), 0.0, 1.0)
+        yaw_diff = abs(p1["body_yaw"] - p0["body_yaw"])
+        cur = interp_pose(p0, p1, seg_t, hold=hold, overshoot=overshoot, linear_yaw=(yaw_diff > 1.4))
+
+        # Subtle beat-locked head-nod + hip bounce on every integer beat when grounded!
+        if add_micro_bounce:
+            bf = beat % 1.0
+            # Sharp drop right on beat 0.05, lively spring up at 0.50
+            pulse = math.exp(-((bf - 0.06) / 0.14) ** 2)
+            grounded = cur["foot_l"][1] < FLOOR_Y + 0.04 or cur["foot_r"][1] < FLOOR_Y + 0.04
+            if grounded:
+                cur["root"][1] = max(0.55, cur["root"][1] - 0.028 * pulse)
+                cur["head_pitch"] += 0.085 * pulse
+
+        root, dirs, pins = emit_frame(cur)
         fr = {
-            "time": 0.0 if i == 0 else (duration if i == steps else t),
+            "time": 0.0 if s == 0 else (duration if s == total_steps else t_sec),
             "root": [round(v, 5) for v in root],
             "dirs": [[round(v, 5) for v in d] for d in dirs],
         }
         if pins:
             fr["pins"] = pins
         frames.append(fr)
+
     return {
         "id": cid,
         "name": name,
@@ -276,540 +378,690 @@ def make_clip(cid: str, name: str, fn, duration: float = 2.0, loop: bool = True,
     }
 
 
-def edge_blend(u: float, margin: float = 0.10) -> float:
-    """0 at start/end of 4-beat bar, 1 in middle — keeps transitions silky."""
-    return smoothstep(u / margin) * smoothstep((1.0 - u) / margin)
+# =====================================================================
+# EXPRESSIVE STREET-DANCE POSE LIBRARY (40+ ATOMIC POSES & ARM STYLES!)
+# =====================================================================
+
+# --- Upper-Body Arm / Attitude Overlays ---
+ARM_OPEN = {
+    "wrist_l": [0.46, 0.04, 0.20], "wrist_r": [-0.46, 0.04, 0.20],
+    "elbow_pole_l": [0.75, -0.35, -0.35], "elbow_pole_r": [-0.75, -0.35, -0.35],
+}
+ARM_CLAP_CHEST = {
+    "wrist_l": [0.05, -0.02, 0.36], "wrist_r": [-0.05, -0.02, 0.36],
+    "elbow_pole_l": [0.95, -0.30, -0.15], "elbow_pole_r": [-0.95, -0.30, -0.15],
+    "shrug_l": 0.14, "shrug_r": 0.14,
+}
+ARM_CLAP_HIGH = {
+    "wrist_l": [0.06, 0.56, 0.14], "wrist_r": [-0.06, 0.56, 0.14],
+    "elbow_pole_l": [0.85, 0.20, 0.20], "elbow_pole_r": [-0.85, 0.20, 0.20],
+    "shrug_l": 0.18, "shrug_r": 0.18,
+}
+ARM_X_LOCK = {
+    "wrist_l": [-0.14, 0.06, 0.34], "wrist_r": [0.14, -0.04, 0.36],
+    "elbow_pole_l": [0.85, -0.40, 0.15], "elbow_pole_r": [-0.85, -0.40, 0.15],
+    "chest_pitch": 0.14, "shrug_l": 0.18, "shrug_r": 0.18,
+}
+ARM_DISCO_L = {
+    # Classic 路灯下的小姑娘 Saturday-Night diagonal sky-point left + hip right!
+    "wrist_l": [0.40, 0.58, 0.16], "wrist_r": [-0.24, -0.26, 0.12],
+    "elbow_pole_l": [0.55, 0.25, -0.25], "elbow_pole_r": [-0.95, -0.10, -0.25],
+    "chest_roll": -0.16, "chest_yaw": -0.20, "head_yaw": 0.16, "head_roll": 0.12,
+}
+ARM_DISCO_R = {
+    "wrist_l": [0.24, -0.26, 0.12], "wrist_r": [-0.40, 0.58, 0.16],
+    "elbow_pole_l": [0.95, -0.10, -0.25], "elbow_pole_r": [-0.55, 0.25, -0.25],
+    "chest_roll": 0.16, "chest_yaw": 0.20, "head_yaw": -0.16, "head_roll": -0.12,
+}
+ARM_PUMP_L = {
+    # Fierce 猛人舞 alternating power elbow pump!
+    "wrist_l": [0.26, 0.24, 0.34], "wrist_r": [-0.30, -0.18, -0.12],
+    "elbow_pole_l": [0.70, -0.50, -0.45], "elbow_pole_r": [-0.70, -0.45, -0.65],
+    "chest_yaw": -0.26, "shrug_l": 0.15, "shrug_r": -0.06,
+}
+ARM_PUMP_R = {
+    "wrist_l": [0.30, -0.18, -0.12], "wrist_r": [-0.26, 0.24, 0.34],
+    "elbow_pole_l": [0.70, -0.45, -0.65], "elbow_pole_r": [-0.70, -0.50, -0.45],
+    "chest_yaw": 0.26, "shrug_l": -0.06, "shrug_r": 0.15,
+}
+ARM_VOGUE_L = {
+    # Crisp 90-degree runway frame pose!
+    "wrist_l": [-0.08, 0.36, 0.22], "wrist_r": [-0.48, 0.08, 0.24],
+    "elbow_pole_l": [0.95, 0.35, 0.05], "elbow_pole_r": [-0.65, -0.50, 0.05],
+    "head_roll": 0.22, "head_yaw": -0.22,
+}
+ARM_VOGUE_R = {
+    "wrist_l": [0.48, 0.08, 0.24], "wrist_r": [0.08, 0.36, 0.22],
+    "elbow_pole_l": [0.65, -0.50, 0.05], "elbow_pole_r": [-0.95, 0.35, 0.05],
+    "head_roll": -0.22, "head_yaw": 0.22,
+}
+ARM_SWING_L = {
+    "wrist_l": [0.54, 0.14, 0.12], "wrist_r": [0.16, -0.10, 0.34],
+    "elbow_pole_l": [0.65, -0.35, -0.40], "elbow_pole_r": [-0.70, -0.45, 0.20],
+    "chest_yaw": 0.32, "chest_roll": -0.12,
+}
+ARM_SWING_R = {
+    "wrist_l": [-0.16, -0.10, 0.34], "wrist_r": [-0.54, 0.14, 0.12],
+    "elbow_pole_l": [0.70, -0.45, 0.20], "elbow_pole_r": [-0.65, -0.35, -0.40],
+    "chest_yaw": -0.32, "chest_roll": 0.12,
+}
+ARM_HIGH_V = {
+    "wrist_l": [0.44, 0.54, 0.14], "wrist_r": [-0.44, 0.54, 0.14],
+    "elbow_pole_l": [0.70, -0.10, -0.30], "elbow_pole_r": [-0.70, -0.10, -0.30],
+    "chest_pitch": -0.10, "head_pitch": -0.12,
+}
+ARM_ROBOT_A = {
+    "wrist_l": [0.44, 0.28, 0.10], "wrist_r": [-0.44, -0.24, 0.18],
+    "elbow_pole_l": [0.95, -0.25, -0.10], "elbow_pole_r": [-0.95, 0.25, -0.10],
+    "shrug_l": 0.24, "shrug_r": -0.10, "head_roll": -0.20,
+}
+ARM_ROBOT_B = {
+    "wrist_l": [0.44, -0.24, 0.18], "wrist_r": [-0.44, 0.28, 0.10],
+    "elbow_pole_l": [0.95, 0.25, -0.10], "elbow_pole_r": [-0.95, -0.25, -0.10],
+    "shrug_l": -0.10, "shrug_r": 0.24, "head_roll": 0.20,
+}
+ARM_SASS_L = {
+    "wrist_l": [0.22, -0.24, 0.10], "wrist_r": [-0.14, 0.16, 0.44],
+    "elbow_pole_l": [0.95, -0.15, -0.25], "elbow_pole_r": [-0.55, -0.35, 0.10],
+    "head_roll": 0.18, "chest_yaw": 0.22,
+}
+ARM_SASS_R = {
+    "wrist_l": [0.14, 0.16, 0.44], "wrist_r": [-0.22, -0.24, 0.10],
+    "elbow_pole_l": [0.55, -0.35, 0.10], "elbow_pole_r": [-0.95, -0.15, -0.25],
+    "head_roll": -0.18, "chest_yaw": -0.22,
+}
+ARM_LOW_DROP = {
+    "wrist_l": [0.46, -0.32, 0.26], "wrist_r": [-0.46, -0.32, 0.26],
+    "elbow_pole_l": [0.85, -0.20, -0.45], "elbow_pole_r": [-0.85, -0.20, -0.45],
+    "chest_pitch": 0.26, "head_pitch": -0.14,
+}
+ARM_HEART_FRAME = {
+    "wrist_l": [0.12, 0.42, 0.24], "wrist_r": [-0.12, 0.42, 0.24],
+    "elbow_pole_l": [0.95, 0.20, -0.10], "elbow_pole_r": [-0.95, 0.20, -0.10],
+    "head_roll": 0.16, "head_pitch": -0.06,
+}
+
+# --- Full-Body Footwork & Athletic Poses ---
+P_BASE = pose()
+P_BOUNCE_L = pose(
+    root=[0.09, 0.81, 0.02], pelvis_yaw=0.20, pelvis_roll=-0.10, chest_yaw=-0.16, chest_roll=0.10,
+    foot_l=[0.22, FLOOR_Y, 0.06], foot_r=[-0.16, FLOOR_Y, -0.04],
+)
+P_BOUNCE_R = mirror_pose(P_BOUNCE_L)
+
+P_SQUAT = pose(
+    root=[0.0, 0.67, -0.04], chest_pitch=0.22, head_pitch=-0.14,
+    foot_l=[0.28, FLOOR_Y, 0.06], foot_r=[-0.28, FLOOR_Y, 0.06],
+    knee_pole_l=[0.55, 0.10, 0.85], knee_pole_r=[-0.55, 0.10, 0.85],
+    foot_yaw_l=0.32, foot_yaw_r=-0.32,
+)
+
+# Iconic 路灯下的小姑娘 / 猛人舞 Leg Whip & High Kicks!
+P_KNEE_SNAP_L = pose(
+    root=[-0.10, 0.87, -0.02], pelvis_yaw=0.22, pelvis_roll=-0.14, chest_yaw=-0.18, chest_roll=0.14,
+    foot_l=[0.14, FLOOR_Y + 0.44, 0.22], foot_r=[-0.12, FLOOR_Y, -0.02],
+    knee_pole_l=[0.35, 0.35, 0.90], toe_pitch_l=-1.05,
+)
+P_KNEE_SNAP_R = mirror_pose(P_KNEE_SNAP_L)
+
+P_WHIP_OUT_L = pose(
+    # Dramatic outward leg-whip / 转腿 sweep!
+    root=[-0.14, 0.88, -0.04], pelvis_yaw=0.38, pelvis_roll=-0.22, chest_yaw=-0.28, chest_roll=0.22,
+    chest_pitch=-0.08,
+    foot_l=[0.58, FLOOR_Y + 0.48, 0.28], foot_r=[-0.13, FLOOR_Y, -0.02],
+    knee_pole_l=[0.65, 0.45, 0.55], toe_pitch_l=-1.15, foot_yaw_l=0.65,
+)
+P_WHIP_OUT_R = mirror_pose(P_WHIP_OUT_L)
+
+P_WHIP_CROSS_L = pose(
+    # Snappy cross-body kick before whipping outward!
+    root=[-0.08, 0.86, 0.0], pelvis_yaw=-0.30, pelvis_roll=-0.10, chest_yaw=0.26, chest_roll=0.12,
+    foot_l=[-0.22, FLOOR_Y + 0.28, 0.34], foot_r=[-0.12, FLOOR_Y, -0.04],
+    knee_pole_l=[-0.10, 0.30, 0.95], toe_pitch_l=-0.95, foot_yaw_l=-0.45,
+)
+P_WHIP_CROSS_R = mirror_pose(P_WHIP_CROSS_L)
+
+P_KICK_HIGH_L = pose(
+    root=[-0.11, 0.88, -0.08], pelvis_yaw=0.28, pelvis_roll=-0.18, chest_pitch=-0.16, chest_yaw=-0.24,
+    foot_l=[0.18, FLOOR_Y + 0.66, 0.58], foot_r=[-0.12, FLOOR_Y, -0.04],
+    knee_pole_l=[0.22, 0.60, 0.80], toe_pitch_l=-1.10,
+)
+P_KICK_HIGH_R = mirror_pose(P_KICK_HIGH_L)
+
+P_KICK_SIDE_L = pose(
+    root=[-0.16, 0.87, 0.0], pelvis_yaw=0.18, pelvis_roll=-0.24, chest_roll=0.28, chest_yaw=-0.12,
+    foot_l=[0.68, FLOOR_Y + 0.54, 0.08], foot_r=[-0.14, FLOOR_Y, 0.0],
+    knee_pole_l=[0.30, 0.85, 0.45], toe_pitch_l=-1.10, foot_yaw_l=0.80,
+)
+P_KICK_SIDE_R = mirror_pose(P_KICK_SIDE_L)
+
+# Running Man / Melbourne Shuffle Poses!
+P_RUNMAN_MID_L = pose(
+    root=[0.02, 0.88, 0.02], pelvis_yaw=-0.22, chest_yaw=0.26, chest_pitch=0.14,
+    foot_l=[0.14, FLOOR_Y + 0.34, 0.16], foot_r=[-0.14, FLOOR_Y, -0.04],
+    toe_pitch_l=-0.95,
+)
+P_RUNMAN_SPLIT_L = pose(
+    root=[0.03, 0.80, 0.04], pelvis_yaw=-0.30, chest_yaw=0.32, chest_pitch=0.16,
+    foot_l=[0.15, FLOOR_Y, 0.36], foot_r=[-0.15, FLOOR_Y, -0.34],
+    toe_pitch_r=-0.75,
+)
+P_RUNMAN_MID_R = mirror_pose(P_RUNMAN_MID_L)
+P_RUNMAN_SPLIT_R = mirror_pose(P_RUNMAN_SPLIT_L)
+
+# Footwork: Cross-Step, Heel-Dig, Toe-Tap, Charleston, Side Lunge!
+P_CROSS_L = pose(
+    root=[0.08, 0.84, 0.04], pelvis_yaw=-0.34, chest_yaw=0.30, pelvis_roll=-0.10, chest_roll=0.12,
+    foot_l=[-0.12, FLOOR_Y, 0.22], foot_r=[-0.18, FLOOR_Y, -0.14],
+    foot_yaw_l=-0.42, foot_yaw_r=0.18,
+)
+P_CROSS_R = mirror_pose(P_CROSS_L)
+
+P_HEEL_L = pose(
+    root=[-0.07, 0.84, -0.02], pelvis_yaw=0.24, chest_yaw=-0.18, chest_pitch=-0.06,
+    foot_l=[0.24, FLOOR_Y + 0.04, 0.34], foot_r=[-0.16, FLOOR_Y, -0.06],
+    toe_pitch_l=0.42, foot_yaw_l=0.36,  # Heel planted, toe flexed up!
+)
+P_HEEL_R = mirror_pose(P_HEEL_L)
+
+P_TOE_TAP_L = pose(
+    root=[-0.10, 0.86, 0.0], pelvis_yaw=0.20, pelvis_roll=-0.14, chest_roll=0.16,
+    foot_l=[0.46, FLOOR_Y + 0.08, 0.08], foot_r=[-0.14, FLOOR_Y, -0.02],
+    toe_pitch_l=-0.95, foot_yaw_l=0.45,
+)
+P_TOE_TAP_R = mirror_pose(P_TOE_TAP_L)
+
+P_LUNGE_L = pose(
+    root=[0.24, 0.72, 0.04], pelvis_yaw=0.26, pelvis_roll=-0.16, chest_yaw=-0.22, chest_roll=0.18,
+    chest_pitch=0.16,
+    foot_l=[0.44, FLOOR_Y, 0.14], foot_r=[-0.34, FLOOR_Y, -0.08],
+    knee_pole_l=[0.55, 0.05, 0.85], foot_yaw_l=0.40, foot_yaw_r=-0.15,
+)
+P_LUNGE_R = mirror_pose(P_LUNGE_L)
+
+P_CHARLESTON_IN = pose(
+    root=[0.0, 0.82, 0.02], chest_pitch=0.12,
+    foot_l=[0.18, FLOOR_Y, 0.05], foot_r=[-0.18, FLOOR_Y, 0.05],
+    knee_pole_l=[-0.48, 0.0, 0.88], knee_pole_r=[0.48, 0.0, 0.88],
+    foot_yaw_l=-0.46, foot_yaw_r=0.46,
+)
+P_CHARLESTON_OUT = pose(
+    root=[0.0, 0.88, -0.02], chest_pitch=-0.04,
+    foot_l=[0.26, FLOOR_Y, -0.02], foot_r=[-0.26, FLOOR_Y, -0.02],
+    knee_pole_l=[0.62, 0.0, 0.78], knee_pole_r=[-0.62, 0.0, 0.78],
+    foot_yaw_l=0.52, foot_yaw_r=-0.52,
+)
+
+# Explosive Airborne Jumps!
+P_JUMP_STAR = pose(
+    root=[0.0, 1.32, 0.0], chest_pitch=-0.14, head_pitch=-0.16,
+    foot_l=[0.48, 0.44, 0.08], foot_r=[-0.48, 0.44, 0.08],
+    knee_pole_l=[0.55, 0.15, 0.82], knee_pole_r=[-0.55, 0.15, 0.82],
+    toe_pitch_l=-1.15, toe_pitch_r=-1.15,
+    wrist_l=[0.56, 0.56, 0.12], wrist_r=[-0.56, 0.56, 0.12],
+    elbow_pole_l=[0.65, 0.10, -0.35], elbow_pole_r=[-0.65, 0.10, -0.35],
+)
+P_JUMP_TUCK = pose(
+    root=[0.0, 1.24, 0.04], chest_pitch=0.14,
+    foot_l=[0.20, 0.52, -0.18], foot_r=[-0.20, 0.52, -0.18],
+    knee_pole_l=[0.35, 0.45, 0.85], knee_pole_r=[-0.35, 0.45, 0.85],
+    toe_pitch_l=-1.20, toe_pitch_r=-1.20,
+)
+P_JUMP_SPLIT_L = pose(
+    root=[0.0, 1.28, 0.0], pelvis_yaw=0.35, chest_yaw=-0.28, chest_pitch=-0.12,
+    foot_l=[0.42, 0.54, 0.44], foot_r=[-0.36, 0.36, -0.42],
+    toe_pitch_l=-1.15, toe_pitch_r=-1.15,
+    wrist_l=[0.54, 0.52, 0.18], wrist_r=[-0.54, 0.36, -0.14],
+)
+P_JUMP_SPLIT_R = mirror_pose(P_JUMP_SPLIT_L)
+
+
+def with_yaw(p, yaw):
+    return merge_pose(p, body_yaw=yaw)
 
 
 # =====================================================================
-# 14 EXPRESSIVE, NATURAL 4-BEAT DANCE CHOREOGRAPHIES
+# 23 RICH, ENERGETIC, BEAT-SNAPPED 8-BEAT CHOREOGRAPHY ROUTINES!
 # =====================================================================
 
-def dance_groove(u, b):
-    """Warm, buoyant 2-step knee bounce & arm swing — base idle dance."""
-    dip = beat_bounce(b)
-    sway = math.sin(TAU * u)
-    sway2 = math.sin(TAU * u * 2.0)
-    lag = math.sin(TAU * (u - 0.06))
-    return build_pose(
-        root=(sway * 0.065, 0.885 - dip * 0.055, 0.01 * sway2),
-        pelvis_yaw=sway * 0.16,
-        pelvis_roll=-sway * 0.08,
-        chest_yaw=-sway * 0.14,
-        chest_roll=sway * 0.09,
-        chest_pitch=0.05 + dip * 0.07,
-        head_pitch=-0.04 + beat_bounce(b - 0.12) * 0.10,
-        head_roll=-lag * 0.08,
-        shrug_l=dip * 0.08,
-        shrug_r=dip * 0.08,
-        foot_l=(0.155, FLOOR_Y, 0.045),
-        foot_r=(-0.155, FLOOR_Y, -0.045),
-        wrist_l=(0.31 + lag * 0.08, -0.14 + dip * 0.10 + sway * 0.05, 0.24 + lag * 0.08),
-        wrist_r=(-0.31 + lag * 0.08, -0.14 + dip * 0.10 - sway * 0.05, 0.24 - lag * 0.08),
-        elbow_pole_l=(0.85, -0.45, -0.45),
-        elbow_pole_r=(-0.85, -0.45, -0.45),
-    )
+def build_all_clips():
+    clips = []
 
+    # 1. 路灯甩腿连招 (Streetlight Whip — inspired by 《路灯下的小姑娘》 leg-whip + disco points!)
+    clips.append(build_combo_clip("streetlight_whip", "路灯甩腿连招", [
+        (0.0, merge_pose(P_KNEE_SNAP_L, ARM_DISCO_R)),
+        (0.5, merge_pose(P_WHIP_CROSS_L, ARM_X_LOCK)),
+        (1.0, merge_pose(P_WHIP_OUT_L, ARM_DISCO_L)),
+        (1.5, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+        (2.0, merge_pose(P_KNEE_SNAP_R, ARM_DISCO_L)),
+        (2.5, merge_pose(P_WHIP_CROSS_R, ARM_X_LOCK)),
+        (3.0, merge_pose(P_WHIP_OUT_R, ARM_DISCO_R)),
+        (3.5, merge_pose(P_BOUNCE_L, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (4.5, merge_pose(P_CROSS_R, ARM_CLAP_CHEST)),
+        (5.0, merge_pose(P_KICK_HIGH_L, ARM_HIGH_V)),
+        (5.5, with_yaw(merge_pose(P_SQUAT, ARM_X_LOCK), math.pi * 0.5)),
+        (6.0, with_yaw(merge_pose(P_BOUNCE_R, ARM_DISCO_R), math.pi * 1.35)),
+        (6.5, with_yaw(merge_pose(P_HEEL_R, ARM_DISCO_L), TAU)),
+        (7.0, with_yaw(merge_pose(P_KICK_SIDE_R, ARM_HIGH_V), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST), TAU)),
+    ], hold=0.24, overshoot=0.10))
 
-def dance_twostep(u, b):
-    """Classic street 2-step side touch with crisp chest clap on beats 2 & 4."""
-    dip = beat_bounce(b)
-    # Step left on beats 0..2, step right on beats 2..4
-    side = math.sin(TAU * u)
-    # Foot lift during stepping out/in
-    lift_l = max(0.0, math.sin(TAU * u * 2.0)) * (1.0 if u < 0.5 else 0.0)
-    lift_r = max(0.0, math.sin(TAU * u * 2.0)) * (1.0 if u >= 0.5 else 0.0)
-    # Clap impulse on beat 1 (u=0.25) and beat 3 (u=0.75) -> beats 2 & 4 in 1-indexed!
-    clap1 = math.exp(-((b - 1.0) / 0.24) ** 2)
-    clap2 = math.exp(-((b - 3.0) / 0.24) ** 2)
-    clap = clamp(clap1 + clap2, 0.0, 1.0)
+    # 2. 猛人舞暴风踢 (Fierce Kick — rapid half-beat high-knee kicks + fierce bent-arm pumps!)
+    clips.append(build_combo_clip("mengren_kick", "猛人舞暴风踢", [
+        (0.0, merge_pose(P_KNEE_SNAP_L, ARM_PUMP_L)),
+        (0.5, merge_pose(P_KICK_HIGH_L, ARM_PUMP_R)),
+        (1.0, merge_pose(P_BOUNCE_L, ARM_X_LOCK)),
+        (1.5, merge_pose(P_KNEE_SNAP_R, ARM_PUMP_R)),
+        (2.0, merge_pose(P_KICK_HIGH_R, ARM_PUMP_L)),
+        (2.5, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (3.0, merge_pose(P_JUMP_TUCK, ARM_CLAP_HIGH)),
+        (3.5, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (4.0, merge_pose(P_WHIP_OUT_R, ARM_PUMP_L)),
+        (4.5, merge_pose(P_CROSS_L, ARM_PUMP_R)),
+        (5.0, merge_pose(P_WHIP_OUT_L, ARM_PUMP_R)),
+        (5.5, merge_pose(P_CROSS_R, ARM_PUMP_L)),
+        (6.0, merge_pose(P_KICK_SIDE_L, ARM_OPEN)),
+        (6.5, merge_pose(P_BOUNCE_R, ARM_X_LOCK)),
+        (7.0, merge_pose(P_KICK_SIDE_R, ARM_HIGH_V)),
+        (7.5, merge_pose(P_SQUAT, ARM_CLAP_CHEST)),
+    ], hold=0.18, overshoot=0.11))
 
-    fl_x = 0.15 + max(0.0, side) * 0.24
-    fr_x = -0.15 + min(0.0, side) * 0.24
-    wx_l = lerp(0.36, 0.05, clap)
-    wx_r = lerp(-0.36, -0.05, clap)
-    wy = lerp(-0.10 + dip * 0.08, -0.02, clap)
-    wz = lerp(0.18, 0.34, clap)
+    # 3. 鬼步滑步连招 (Melbourne Shuffle Running Man + T-Step + 360 Spin!)
+    clips.append(build_combo_clip("running_man_pro", "鬼步滑步连招", [
+        (0.0, merge_pose(P_RUNMAN_MID_L, ARM_PUMP_L)),
+        (0.5, merge_pose(P_RUNMAN_SPLIT_L, ARM_PUMP_R)),
+        (1.0, merge_pose(P_RUNMAN_MID_R, ARM_PUMP_R)),
+        (1.5, merge_pose(P_RUNMAN_SPLIT_R, ARM_PUMP_L)),
+        (2.0, merge_pose(P_RUNMAN_MID_L, ARM_SWING_L)),
+        (2.5, merge_pose(P_RUNMAN_SPLIT_L, ARM_OPEN)),
+        (3.0, merge_pose(P_RUNMAN_MID_R, ARM_SWING_R)),
+        (3.5, merge_pose(P_RUNMAN_SPLIT_R, ARM_X_LOCK)),
+        (4.0, merge_pose(P_TOE_TAP_L, ARM_SWING_R)),
+        (4.5, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (5.0, merge_pose(P_TOE_TAP_R, ARM_SWING_L)),
+        (5.5, merge_pose(P_CROSS_R, ARM_CLAP_HIGH)),
+        (6.0, with_yaw(merge_pose(P_KNEE_SNAP_L, ARM_X_LOCK), math.pi * 0.6)),
+        (6.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_OPEN), math.pi * 1.45)),
+        (7.0, with_yaw(merge_pose(P_KICK_HIGH_R, ARM_HIGH_V), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST), TAU)),
+    ], hold=0.20, overshoot=0.09))
 
-    return build_pose(
-        root=(side * 0.16, 0.875 - dip * 0.065, 0.02 * clap),
-        pelvis_yaw=side * 0.22,
-        pelvis_roll=-side * 0.10,
-        chest_yaw=-side * 0.16,
-        chest_roll=side * 0.12,
-        chest_pitch=0.06 + dip * 0.08,
-        head_pitch=-0.04 + beat_bounce(b - 0.10) * 0.12,
-        head_roll=side * 0.10,
-        shrug_l=clap * 0.14,
-        shrug_r=clap * 0.14,
-        foot_l=(fl_x, FLOOR_Y + lift_l * 0.11, 0.04 + side * 0.05),
-        foot_r=(fr_x, FLOOR_Y + lift_r * 0.11, -0.04 - side * 0.05),
-        pin_l=lift_l < 0.08,
-        pin_r=lift_r < 0.08,
-        toe_pitch_l=-0.34 if lift_l < 0.08 else -0.65,
-        toe_pitch_r=-0.34 if lift_r < 0.08 else -0.65,
-        wrist_l=(wx_l, wy + side * 0.04, wz),
-        wrist_r=(wx_r, wy - side * 0.04, wz),
-        elbow_pole_l=(0.9, -0.35, -0.25),
-        elbow_pole_r=(-0.9, -0.35, -0.25),
-    )
+    # 4. 复古迪斯科指天 (Disco Fever — classic Saturday-Night groove!)
+    clips.append(build_combo_clip("disco_fever", "复古迪斯科指天", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_DISCO_L)),
+        (1.0, merge_pose(P_TOE_TAP_R, ARM_DISCO_R)),
+        (1.5, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+        (2.0, merge_pose(P_BOUNCE_R, ARM_DISCO_R)),
+        (3.0, merge_pose(P_TOE_TAP_L, ARM_DISCO_L)),
+        (3.5, merge_pose(P_BOUNCE_L, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_LUNGE_L, ARM_DISCO_L)),
+        (4.5, merge_pose(P_HEEL_R, ARM_SWING_R)),
+        (5.0, merge_pose(P_LUNGE_R, ARM_DISCO_R)),
+        (5.5, merge_pose(P_HEEL_L, ARM_SWING_L)),
+        (6.0, merge_pose(P_WHIP_OUT_L, ARM_DISCO_L)),
+        (6.5, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (7.0, merge_pose(P_JUMP_TUCK, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_SASS_L)),
+    ], hold=0.30, overshoot=0.10))
 
+    # 5. 查尔斯顿扭腿跳 (Charleston Swing — rapid heel-in/heel-out scissor footwork!)
+    clips.append(build_combo_clip("charleston_hop", "查尔斯顿扭腿跳", [
+        (0.0, merge_pose(P_CHARLESTON_IN, ARM_X_LOCK)),
+        (0.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (1.0, merge_pose(P_CHARLESTON_IN, ARM_SWING_L)),
+        (1.5, merge_pose(P_KICK_HIGH_L, ARM_SWING_R)),
+        (2.0, merge_pose(P_CHARLESTON_IN, ARM_X_LOCK)),
+        (2.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (3.0, merge_pose(P_CHARLESTON_IN, ARM_SWING_R)),
+        (3.5, merge_pose(P_KICK_HIGH_R, ARM_SWING_L)),
+        (4.0, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (4.5, merge_pose(P_TOE_TAP_R, ARM_DISCO_R)),
+        (5.0, merge_pose(P_CROSS_R, ARM_CLAP_CHEST)),
+        (5.5, merge_pose(P_TOE_TAP_L, ARM_DISCO_L)),
+        (6.0, merge_pose(P_CHARLESTON_IN, ARM_ROBOT_A)),
+        (6.5, merge_pose(P_CHARLESTON_OUT, ARM_ROBOT_B)),
+        (7.0, merge_pose(P_JUMP_STAR, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+    ], hold=0.22, overshoot=0.10))
 
-def dance_shuffle(u, b):
-    """Energetic Melbourne Shuffle / Running Man — pumping elbows & gliding alternating footwork!"""
-    env = edge_blend(u, 0.10)
-    # 4 crisp running-man strides across 4 beats
-    phase = b * math.pi  # half-cycle per beat
-    s = math.sin(phase)
-    c = math.cos(phase)
-    dip = beat_bounce(b)
+    # 6. 机械震感卡点 (Popping & Locking — razor-sharp 8th-note isolations!)
+    clips.append(build_combo_clip("popping_lock", "机械震感卡点", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_ROBOT_A)),
+        (0.5, merge_pose(P_BOUNCE_L, ARM_ROBOT_B)),
+        (1.0, merge_pose(P_BOUNCE_R, ARM_X_LOCK)),
+        (1.5, merge_pose(P_BOUNCE_R, ARM_OPEN)),
+        (2.0, merge_pose(P_HEEL_L, ARM_VOGUE_L)),
+        (2.5, merge_pose(P_HEEL_L, ARM_ROBOT_A)),
+        (3.0, merge_pose(P_HEEL_R, ARM_VOGUE_R)),
+        (3.5, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (4.0, merge_pose(P_BOUNCE_L, ARM_PUMP_L)),
+        (4.5, merge_pose(P_BOUNCE_R, ARM_PUMP_R)),
+        (5.0, merge_pose(P_KNEE_SNAP_L, ARM_ROBOT_A)),
+        (5.5, merge_pose(P_KNEE_SNAP_R, ARM_ROBOT_B)),
+        (6.0, merge_pose(P_LUNGE_L, ARM_VOGUE_L)),
+        (6.5, merge_pose(P_LUNGE_R, ARM_VOGUE_R)),
+        (7.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_SASS_R)),
+    ], hold=0.42, overshoot=0.06))
 
-    # Alternating feet: one slides back on floor, the other lifts knee high then stamps forward
-    fl_z = s * 0.34 * env
-    fr_z = -s * 0.34 * env
-    fl_y = FLOOR_Y + max(0.0, c) * 0.23 * env
-    fr_y = FLOOR_Y + max(0.0, -c) * 0.23 * env
+    # 7. 剪刀脚青春跳 (Scissor Bounce — super energetic youthful after-school street dance!)
+    clips.append(build_combo_clip("scissor_bounce", "剪刀脚青春跳", [
+        (0.0, merge_pose(P_CROSS_L, ARM_X_LOCK)),
+        (0.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (1.0, merge_pose(P_CROSS_R, ARM_CLAP_CHEST)),
+        (1.5, merge_pose(P_CHARLESTON_OUT, ARM_HIGH_V)),
+        (2.0, merge_pose(P_HEEL_L, ARM_PUMP_L)),
+        (2.5, merge_pose(P_HEEL_R, ARM_PUMP_R)),
+        (3.0, merge_pose(P_KICK_HIGH_L, ARM_SWING_R)),
+        (3.5, merge_pose(P_BOUNCE_R, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_CROSS_R, ARM_X_LOCK)),
+        (4.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (5.0, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (5.5, merge_pose(P_KICK_HIGH_R, ARM_SWING_L)),
+        (6.0, merge_pose(P_TOE_TAP_L, ARM_SASS_L)),
+        (6.5, merge_pose(P_TOE_TAP_R, ARM_SASS_R)),
+        (7.0, merge_pose(P_JUMP_SPLIT_L, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_HEART_FRAME)),
+    ], hold=0.22, overshoot=0.11))
 
-    return build_pose(
-        root=(math.sin(TAU * u) * 0.05 * env, 0.865 - dip * 0.075, 0.03 * env),
-        pelvis_yaw=-s * 0.26 * env,
-        pelvis_roll=s * 0.08 * env,
-        chest_yaw=s * 0.28 * env,
-        chest_roll=-s * 0.06 * env,
-        chest_pitch=0.14 * env + dip * 0.06,
-        head_pitch=-0.06 + beat_bounce(b - 0.1) * 0.10,
-        foot_l=(0.14, fl_y, fl_z + 0.03),
-        foot_r=(-0.14, fr_y, fr_z - 0.03),
-        pin_l=fl_y < FLOOR_Y + 0.025,
-        pin_r=fr_y < FLOOR_Y + 0.025,
-        toe_pitch_l=-0.32 if fl_y < FLOOR_Y + 0.03 else -0.82,
-        toe_pitch_r=-0.32 if fr_y < FLOOR_Y + 0.03 else -0.82,
-        wrist_l=(0.24, -0.05 - s * 0.14 * env, 0.22 - s * 0.22 * env),
-        wrist_r=(-0.24, -0.05 + s * 0.14 * env, 0.22 + s * 0.22 * env),
-        elbow_pole_l=(0.65, -0.55, -0.55),
-        elbow_pole_r=(-0.65, -0.55, -0.55),
-    )
+    # 8. 街舞重拍跺步 (Hip-Hop Stomp — heavy bass bounce + wide throws + spin!)
+    clips.append(build_combo_clip("hiphop_stomp", "街舞重拍跺步", [
+        (0.0, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (0.5, merge_pose(P_BOUNCE_L, ARM_OPEN)),
+        (1.0, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (1.5, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+        (2.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (2.5, merge_pose(P_BOUNCE_R, ARM_OPEN)),
+        (3.0, merge_pose(P_LUNGE_R, ARM_SWING_R)),
+        (3.5, merge_pose(P_BOUNCE_R, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_KNEE_SNAP_L, ARM_PUMP_L)),
+        (4.5, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (5.0, merge_pose(P_KNEE_SNAP_R, ARM_PUMP_R)),
+        (5.5, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (6.0, with_yaw(merge_pose(P_BOUNCE_L, ARM_OPEN), math.pi * 0.7)),
+        (6.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_SWING_R), math.pi * 1.45)),
+        (7.0, with_yaw(merge_pose(P_LUNGE_L, ARM_HIGH_V), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST), TAU)),
+    ], hold=0.26, overshoot=0.10))
 
+    # 9. 定格爵士连拍 (Vogue Runway Snap — rapid camera-flash pose freezes!)
+    clips.append(build_combo_clip("vogue_flash", "定格爵士连拍", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_VOGUE_L)),
+        (1.0, merge_pose(P_CROSS_L, ARM_VOGUE_R)),
+        (2.0, merge_pose(P_TOE_TAP_R, ARM_SASS_R)),
+        (2.5, merge_pose(P_TOE_TAP_R, ARM_HEART_FRAME)),
+        (3.0, merge_pose(P_WHIP_OUT_R, ARM_VOGUE_L)),
+        (4.0, merge_pose(P_BOUNCE_R, ARM_VOGUE_R)),
+        (5.0, merge_pose(P_CROSS_R, ARM_VOGUE_L)),
+        (5.5, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (6.0, with_yaw(merge_pose(P_LUNGE_L, ARM_DISCO_L), math.pi * 0.65)),
+        (6.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_VOGUE_R), math.pi * 1.4)),
+        (7.0, with_yaw(merge_pose(P_KICK_SIDE_L, ARM_VOGUE_L), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_SASS_L), TAU)),
+    ], hold=0.38, overshoot=0.07))
 
-def dance_kickswing(u, b):
-    """Sunny youth street dance — rhythmic cross-step & high energetic alternating leg swings!"""
-    env = edge_blend(u, 0.09)
-    dip = beat_bounce(b)
+    # 10. 电音曳步穿梭 (Shuffle Glide — brisk lateral T-steps + kicks!)
+    clips.append(build_combo_clip("shuffle_glide", "电音曳步穿梭", [
+        (0.0, merge_pose(P_TOE_TAP_L, ARM_SWING_L)),
+        (0.5, merge_pose(P_KNEE_SNAP_L, ARM_PUMP_L)),
+        (1.0, merge_pose(P_LUNGE_L, ARM_OPEN)),
+        (1.5, merge_pose(P_CROSS_R, ARM_X_LOCK)),
+        (2.0, merge_pose(P_TOE_TAP_R, ARM_SWING_R)),
+        (2.5, merge_pose(P_KNEE_SNAP_R, ARM_PUMP_R)),
+        (3.0, merge_pose(P_LUNGE_R, ARM_OPEN)),
+        (3.5, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (4.0, merge_pose(P_RUNMAN_SPLIT_L, ARM_PUMP_L)),
+        (4.5, merge_pose(P_RUNMAN_MID_R, ARM_PUMP_R)),
+        (5.0, merge_pose(P_RUNMAN_SPLIT_R, ARM_SWING_R)),
+        (5.5, merge_pose(P_KICK_HIGH_L, ARM_HIGH_V)),
+        (6.0, merge_pose(P_WHIP_OUT_R, ARM_SWING_L)),
+        (6.5, merge_pose(P_HEEL_L, ARM_CLAP_HIGH)),
+        (7.0, merge_pose(P_JUMP_SPLIT_R, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+    ], hold=0.20, overshoot=0.10))
 
-    # Beat 0..2: shift weight right, swing left leg high across & out!
-    # Beat 2..4: shift weight left, swing right leg high across & out!
-    kick_l = math.exp(-((b - 1.0) / 0.42) ** 2) * env
-    kick_r = math.exp(-((b - 3.0) / 0.42) ** 2) * env
-    cross_l = math.exp(-((b - 0.45) / 0.32) ** 2) * env
-    cross_r = math.exp(-((b - 2.45) / 0.32) ** 2) * env
+    # 11. 太空滑步回旋 (Moonwalk Spin — iconic backward glides + crisp 360 heel-turn!)
+    clips.append(build_combo_clip("moonwalk_turn", "太空滑步回旋", [
+        (0.0, merge_pose(P_RUNMAN_SPLIT_L, ARM_SASS_L)),
+        (1.0, merge_pose(P_RUNMAN_SPLIT_R, ARM_SASS_R)),
+        (2.0, merge_pose(P_RUNMAN_SPLIT_L, ARM_SWING_L)),
+        (3.0, merge_pose(P_RUNMAN_SPLIT_R, ARM_SWING_R)),
+        (3.5, merge_pose(P_HEEL_L, ARM_VOGUE_L)),
+        (4.0, with_yaw(merge_pose(P_BOUNCE_L, ARM_X_LOCK), math.pi * 0.55)),
+        (4.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_OPEN), math.pi * 1.25)),
+        (5.0, with_yaw(merge_pose(P_TOE_TAP_R, ARM_DISCO_R), TAU)),
+        (5.5, with_yaw(merge_pose(P_SQUAT, ARM_LOW_DROP), TAU)),
+        (6.0, with_yaw(merge_pose(P_KICK_HIGH_L, ARM_HIGH_V), TAU)),
+        (6.5, with_yaw(merge_pose(P_CROSS_L, ARM_CLAP_CHEST), TAU)),
+        (7.0, with_yaw(merge_pose(P_LUNGE_R, ARM_DISCO_L), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_SASS_L), TAU)),
+    ], hold=0.24, overshoot=0.08))
 
-    shift_x = (-0.11 * kick_l + 0.11 * kick_r) + (0.04 * cross_l - 0.04 * cross_r)
+    # 12. 电流波浪炸点 (Wave Drop — crisp travelling body wave snapped by squat-drop & leap!)
+    clips.append(build_combo_clip("wave_drop", "电流波浪炸点", [
+        (0.0, merge_pose(P_BOUNCE_L, {"wrist_l": [0.56, 0.24, 0.14], "wrist_r": [-0.46, -0.18, 0.14], "shrug_l": 0.26, "shrug_r": -0.06, "chest_roll": -0.14})),
+        (0.5, merge_pose(P_BASE, {"wrist_l": [0.46, -0.10, 0.20], "wrist_r": [-0.46, -0.10, 0.20], "shrug_l": 0.16, "shrug_r": 0.16, "chest_pitch": 0.20})),
+        (1.0, merge_pose(P_BOUNCE_R, {"wrist_l": [0.46, -0.18, 0.14], "wrist_r": [-0.56, 0.24, 0.14], "shrug_l": -0.06, "shrug_r": 0.26, "chest_roll": 0.14})),
+        (1.5, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (2.0, merge_pose(P_BOUNCE_R, {"wrist_r": [-0.56, 0.28, 0.14], "wrist_l": [0.46, -0.16, 0.14], "shrug_r": 0.26, "chest_roll": 0.16})),
+        (2.5, merge_pose(P_BASE, {"wrist_l": [0.36, 0.10, 0.24], "wrist_r": [-0.36, 0.10, 0.24], "chest_pitch": -0.12})),
+        (3.0, merge_pose(P_BOUNCE_L, {"wrist_l": [0.56, 0.28, 0.14], "wrist_r": [-0.46, -0.16, 0.14], "shrug_l": 0.26, "chest_roll": -0.16})),
+        (3.5, merge_pose(P_BOUNCE_L, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (4.5, merge_pose(P_KICK_HIGH_R, ARM_PUMP_R)),
+        (5.0, merge_pose(P_LUNGE_R, ARM_SWING_R)),
+        (5.5, merge_pose(P_KICK_HIGH_L, ARM_PUMP_L)),
+        (6.0, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (7.0, merge_pose(P_JUMP_STAR, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+    ], hold=0.22, overshoot=0.09))
 
-    fl = (
-        0.15 + kick_l * 0.34 - cross_l * 0.18,
-        FLOOR_Y + kick_l * 0.46 + cross_l * 0.10,
-        0.04 + kick_l * 0.42 + cross_l * 0.18,
-    )
-    fr = (
-        -0.15 - kick_r * 0.34 + cross_r * 0.18,
-        FLOOR_Y + kick_r * 0.46 + cross_r * 0.10,
-        -0.04 + kick_r * 0.42 + cross_r * 0.18,
-    )
+    # 13. 溜冰侧滑派对 (Skater Party — athletic wide side pushes + overhead claps!)
+    clips.append(build_combo_clip("skater_party", "溜冰侧滑派对", [
+        (0.0, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (1.0, merge_pose(P_TOE_TAP_R, ARM_CLAP_HIGH)),
+        (1.5, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+        (2.0, merge_pose(P_LUNGE_R, ARM_SWING_R)),
+        (3.0, merge_pose(P_TOE_TAP_L, ARM_CLAP_HIGH)),
+        (3.5, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+        (4.0, merge_pose(P_WHIP_OUT_L, ARM_OPEN)),
+        (4.5, merge_pose(P_CROSS_L, ARM_X_LOCK)),
+        (5.0, merge_pose(P_WHIP_OUT_R, ARM_OPEN)),
+        (5.5, merge_pose(P_CROSS_R, ARM_CLAP_HIGH)),
+        (6.0, merge_pose(P_HEEL_L, ARM_DISCO_L)),
+        (6.5, merge_pose(P_HEEL_R, ARM_DISCO_R)),
+        (7.0, merge_pose(P_JUMP_TUCK, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_SASS_L)),
+    ], hold=0.24, overshoot=0.10))
 
-    # Wide joyous youth arms opening opposite to the kicking leg
-    arm_spread = max(kick_l, kick_r)
-    return build_pose(
-        root=(shift_x, 0.88 - dip * 0.055 + arm_spread * 0.04, -arm_spread * 0.04),
-        pelvis_yaw=(kick_l - kick_r) * 0.34,
-        pelvis_roll=(-kick_l + kick_r) * 0.16,
-        chest_yaw=(-kick_l + kick_r) * 0.22,
-        chest_roll=(kick_l - kick_r) * 0.14,
-        chest_pitch=-0.06 * arm_spread + dip * 0.06,
-        head_yaw=(-kick_l + kick_r) * 0.14,
-        head_pitch=-0.05 + beat_bounce(b - 0.08) * 0.09,
-        foot_l=fl,
-        foot_r=fr,
-        pin_l=fl[1] < FLOOR_Y + 0.02,
-        pin_r=fr[1] < FLOOR_Y + 0.02,
-        knee_pole_l=(0.35, 0.25, 0.9),
-        knee_pole_r=(-0.35, 0.25, 0.9),
-        toe_pitch_l=-0.34 if fl[1] < FLOOR_Y + 0.03 else -1.05,
-        toe_pitch_r=-0.34 if fr[1] < FLOOR_Y + 0.03 else -1.05,
-        wrist_l=(0.34 + arm_spread * 0.24, -0.06 + kick_r * 0.34 + kick_l * 0.16, 0.20 + kick_r * 0.12),
-        wrist_r=(-0.34 - arm_spread * 0.24, -0.06 + kick_l * 0.34 + kick_r * 0.16, 0.20 + kick_l * 0.12),
-        elbow_pole_l=(0.8, -0.25, -0.35),
-        elbow_pole_r=(-0.8, -0.25, -0.35),
-    )
+    # 14. 脚跟脚尖放克 (Heel-Toe Funk — snappy alternating heel-digs & toe-taps on every '&'!)
+    clips.append(build_combo_clip("heel_toe_funk", "脚跟脚尖放克", [
+        (0.0, merge_pose(P_HEEL_L, ARM_PUMP_L)),
+        (0.5, merge_pose(P_TOE_TAP_L, ARM_SASS_L)),
+        (1.0, merge_pose(P_HEEL_R, ARM_PUMP_R)),
+        (1.5, merge_pose(P_TOE_TAP_R, ARM_SASS_R)),
+        (2.0, merge_pose(P_HEEL_L, ARM_DISCO_L)),
+        (2.5, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (3.0, merge_pose(P_HEEL_R, ARM_DISCO_R)),
+        (3.5, merge_pose(P_CROSS_R, ARM_CLAP_HIGH)),
+        (4.0, merge_pose(P_CHARLESTON_IN, ARM_ROBOT_A)),
+        (4.5, merge_pose(P_CHARLESTON_OUT, ARM_ROBOT_B)),
+        (5.0, merge_pose(P_KNEE_SNAP_L, ARM_PUMP_L)),
+        (5.5, merge_pose(P_KNEE_SNAP_R, ARM_PUMP_R)),
+        (6.0, merge_pose(P_KICK_SIDE_L, ARM_OPEN)),
+        (6.5, merge_pose(P_BOUNCE_R, ARM_X_LOCK)),
+        (7.0, merge_pose(P_KICK_SIDE_R, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+    ], hold=0.20, overshoot=0.10))
 
+    # 15. 旋风扫腿连击 (Windmill Sweep — dramatic circular leg arcs + lunge + jump!)
+    clips.append(build_combo_clip("windmill_sweep", "旋风扫腿连击", [
+        (0.0, merge_pose(P_WHIP_CROSS_L, ARM_SWING_R)),
+        (0.5, merge_pose(P_KICK_HIGH_L, ARM_OPEN)),
+        (1.0, merge_pose(P_KICK_SIDE_L, ARM_DISCO_R)),
+        (1.5, merge_pose(P_LUNGE_L, ARM_LOW_DROP)),
+        (2.0, merge_pose(P_WHIP_CROSS_R, ARM_SWING_L)),
+        (2.5, merge_pose(P_KICK_HIGH_R, ARM_OPEN)),
+        (3.0, merge_pose(P_KICK_SIDE_R, ARM_DISCO_L)),
+        (3.5, merge_pose(P_LUNGE_R, ARM_LOW_DROP)),
+        (4.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (4.5, with_yaw(merge_pose(P_KNEE_SNAP_L, ARM_OPEN), math.pi * 0.65)),
+        (5.0, with_yaw(merge_pose(P_KICK_SIDE_R, ARM_HIGH_V), math.pi * 1.45)),
+        (5.5, with_yaw(merge_pose(P_SQUAT, ARM_LOW_DROP), TAU)),
+        (6.0, with_yaw(merge_pose(P_JUMP_SPLIT_L, ARM_HIGH_V), TAU)),
+        (6.5, with_yaw(merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST), TAU)),
+        (7.0, with_yaw(merge_pose(P_WHIP_OUT_L, ARM_DISCO_L), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_CLAP_HIGH), TAU)),
+    ], hold=0.22, overshoot=0.10))
 
-def dance_wave(u, b):
-    """Silky continuous arm & torso wave rolling smoothly from left hand through chest to right hand."""
-    env = edge_blend(u, 0.10)
-    dip = beat_bounce(b)
-    # Travelling wave across 5 phase offsets: L wrist -> L shoulder -> chest -> R shoulder -> R wrist
-    w = lambda delay: math.sin(TAU * (u * 2.0 - delay)) * env
-    wl_y = w(0.00)
-    sh_l = w(0.14)
-    ch_w = w(0.28)
-    sh_r = w(0.42)
-    wr_y = w(0.56)
+    # 16. 青春偶像元气舞 (Idol Energy — bright joyful hops, heart frame, kicks!)
+    clips.append(build_combo_clip("idol_energy", "青春偶像元气舞", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_HEART_FRAME)),
+        (0.5, merge_pose(P_TOE_TAP_R, ARM_HIGH_V)),
+        (1.0, merge_pose(P_BOUNCE_R, ARM_HEART_FRAME)),
+        (1.5, merge_pose(P_TOE_TAP_L, ARM_HIGH_V)),
+        (2.0, merge_pose(P_CROSS_L, ARM_CLAP_CHEST)),
+        (2.5, merge_pose(P_KICK_HIGH_L, ARM_DISCO_R)),
+        (3.0, merge_pose(P_CROSS_R, ARM_CLAP_CHEST)),
+        (3.5, merge_pose(P_KICK_HIGH_R, ARM_DISCO_L)),
+        (4.0, merge_pose(P_JUMP_TUCK, ARM_CLAP_HIGH)),
+        (4.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (5.0, merge_pose(P_WHIP_OUT_L, ARM_SASS_L)),
+        (5.5, merge_pose(P_WHIP_OUT_R, ARM_SASS_R)),
+        (6.0, merge_pose(P_LUNGE_L, ARM_VOGUE_L)),
+        (6.5, merge_pose(P_LUNGE_R, ARM_VOGUE_R)),
+        (7.0, merge_pose(P_JUMP_STAR, ARM_HIGH_V)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_HEART_FRAME)),
+    ], hold=0.24, overshoot=0.11))
 
-    return build_pose(
-        root=(ch_w * 0.09, 0.875 - dip * 0.055, w(0.25) * 0.04),
-        pelvis_yaw=w(0.32) * 0.18,
-        pelvis_roll=-ch_w * 0.11,
-        chest_yaw=-ch_w * 0.18,
-        chest_roll=ch_w * 0.18,
-        chest_pitch=0.05 + w(0.20) * 0.16,
-        head_roll=-w(0.35) * 0.14,
-        head_pitch=-w(0.28) * 0.10,
-        shrug_l=sh_l * 0.30,
-        shrug_r=sh_r * 0.30,
-        foot_l=(0.18, FLOOR_Y, 0.05),
-        foot_r=(-0.18, FLOOR_Y, -0.05),
-        wrist_l=(0.48 + wl_y * 0.05, 0.06 + wl_y * 0.24, 0.16 + w(0.08) * 0.12),
-        wrist_r=(-0.48 - wr_y * 0.05, 0.06 + wr_y * 0.24, 0.16 + w(0.48) * 0.12),
-        elbow_pole_l=(0.35, 0.65 * sh_l - 0.3, -0.4),
-        elbow_pole_r=(-0.35, 0.65 * sh_r - 0.3, -0.4),
-    )
+    # 17. 交叉滑步甩臂 (Cross Whip — brisk grapevine cross-steps + double-time forearm whips!)
+    clips.append(build_combo_clip("cross_whip", "交叉滑步甩臂", [
+        (0.0, merge_pose(P_CROSS_L, ARM_SWING_L)),
+        (0.5, merge_pose(P_LUNGE_R, ARM_SWING_R)),
+        (1.0, merge_pose(P_CROSS_R, ARM_SWING_R)),
+        (1.5, merge_pose(P_LUNGE_L, ARM_SWING_L)),
+        (2.0, merge_pose(P_KNEE_SNAP_L, ARM_X_LOCK)),
+        (2.5, merge_pose(P_WHIP_OUT_L, ARM_OPEN)),
+        (3.0, merge_pose(P_KNEE_SNAP_R, ARM_X_LOCK)),
+        (3.5, merge_pose(P_WHIP_OUT_R, ARM_CLAP_HIGH)),
+        (4.0, with_yaw(merge_pose(P_CROSS_L, ARM_PUMP_L), math.pi * 0.5)),
+        (4.5, with_yaw(merge_pose(P_SQUAT, ARM_LOW_DROP), math.pi)),
+        (5.0, with_yaw(merge_pose(P_KICK_HIGH_L, ARM_HIGH_V), math.pi)),
+        (5.5, with_yaw(merge_pose(P_CROSS_R, ARM_X_LOCK), math.pi * 1.5)),
+        (6.0, with_yaw(merge_pose(P_LUNGE_L, ARM_DISCO_L), TAU)),
+        (6.5, with_yaw(merge_pose(P_HEEL_R, ARM_CLAP_CHEST), TAU)),
+        (7.0, with_yaw(merge_pose(P_KICK_SIDE_R, ARM_HIGH_V), TAU)),
+        (7.5, with_yaw(merge_pose(P_BOUNCE_L, ARM_SASS_R), TAU)),
+    ], hold=0.22, overshoot=0.10))
 
+    # 18. 魔鬼步伐踩点 (C-Walk Groove — snappy heel-toe V-steps + cool swagger!)
+    clips.append(build_combo_clip("cwalk_groove", "魔鬼步伐踩点", [
+        (0.0, merge_pose(P_HEEL_L, ARM_SWING_L)),
+        (0.5, merge_pose(P_CHARLESTON_IN, ARM_X_LOCK)),
+        (1.0, merge_pose(P_HEEL_R, ARM_SWING_R)),
+        (1.5, merge_pose(P_CHARLESTON_OUT, ARM_OPEN)),
+        (2.0, merge_pose(P_CROSS_L, ARM_PUMP_L)),
+        (2.5, merge_pose(P_HEEL_R, ARM_PUMP_R)),
+        (3.0, merge_pose(P_CROSS_R, ARM_PUMP_R)),
+        (3.5, merge_pose(P_HEEL_L, ARM_PUMP_L)),
+        (4.0, merge_pose(P_RUNMAN_SPLIT_L, ARM_SWING_R)),
+        (4.5, merge_pose(P_TOE_TAP_R, ARM_SASS_R)),
+        (5.0, merge_pose(P_RUNMAN_SPLIT_R, ARM_SWING_L)),
+        (5.5, merge_pose(P_TOE_TAP_L, ARM_SASS_L)),
+        (6.0, merge_pose(P_SQUAT, ARM_ROBOT_A)),
+        (6.5, merge_pose(P_BOUNCE_R, ARM_ROBOT_B)),
+        (7.0, merge_pose(P_KICK_HIGH_L, ARM_DISCO_L)),
+        (7.5, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+    ], hold=0.24, overshoot=0.09))
 
-def dance_hippop(u, b):
-    """Funky rhythmic hip pops & alternating sky-point flourishes."""
-    env = edge_blend(u, 0.10)
-    dip = beat_bounce(b)
-    # Sharp hip snap on beats 1, 2, 3, 4: L, R, L, L-double
-    hip_x = (
-        0.13 * math.sin(TAU * u * 2.0)
-        + 0.05 * math.sin(TAU * u * 4.0)
-    ) * env
-    pt_l = math.exp(-((b - 1.0) / 0.45) ** 2) * env
-    pt_r = math.exp(-((b - 3.0) / 0.45) ** 2) * env
+    # 19. 终极炫舞·凌空一字 (Finish Sky Flare — explosive aerial star-split + spin + stomp!)
+    clips.append(build_combo_clip("finish_flare", "终极炫舞·凌空一字", [
+        (0.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (0.5, merge_pose(P_JUMP_STAR, ARM_HIGH_V)),
+        (1.25, merge_pose(P_SQUAT, ARM_LOW_DROP)),
+        (1.75, merge_pose(P_KICK_HIGH_L, ARM_DISCO_R)),
+        (2.25, merge_pose(P_KICK_HIGH_R, ARM_DISCO_L)),
+        (3.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (3.5, with_yaw(merge_pose(P_JUMP_SPLIT_L, ARM_HIGH_V), math.pi)),
+        (4.25, with_yaw(merge_pose(P_SQUAT, ARM_CLAP_CHEST), TAU)),
+        (4.75, with_yaw(merge_pose(P_WHIP_OUT_L, ARM_VOGUE_L), TAU)),
+        (5.25, with_yaw(merge_pose(P_WHIP_OUT_R, ARM_VOGUE_R), TAU)),
+        (6.0, with_yaw(merge_pose(P_SQUAT, ARM_LOW_DROP), TAU)),
+        (6.6, with_yaw(merge_pose(P_JUMP_STAR, ARM_HIGH_V), TAU)),
+        (7.25, with_yaw(merge_pose(P_LUNGE_L, ARM_DISCO_L), TAU)),
+        (7.75, with_yaw(merge_pose(P_BOUNCE_R, ARM_HIGH_V), TAU)),
+    ], hold=0.18, overshoot=0.12))
 
-    return build_pose(
-        root=(hip_x, 0.87 - dip * 0.06, 0.02),
-        pelvis_yaw=hip_x * 2.1,
-        pelvis_roll=-hip_x * 1.4,
-        chest_yaw=-hip_x * 1.6,
-        chest_roll=hip_x * 1.1,
-        chest_pitch=0.04 + dip * 0.06,
-        head_roll=-hip_x * 0.9,
-        head_pitch=-0.05 + beat_bounce(b - 0.1) * 0.12,
-        foot_l=(0.19, FLOOR_Y, 0.06),
-        foot_r=(-0.19, FLOOR_Y, -0.04),
-        # Left hand points skyward on beat 2 while right hand rests on hip; swap on beat 4!
-        wrist_l=(
-            lerp(0.22, 0.34, pt_l),
-            lerp(-0.26, 0.44, pt_l),
-            lerp(0.12, 0.24, pt_l),
-        ),
-        wrist_r=(
-            lerp(-0.22, -0.34, pt_r),
-            lerp(-0.26, 0.44, pt_r),
-            lerp(0.12, 0.24, pt_r),
-        ),
-        elbow_pole_l=(0.95, -0.15, -0.35),
-        elbow_pole_r=(-0.95, -0.15, -0.35),
-    )
+    # 20. 终极炫舞·飓风连转 (Finish Storm 360 — 4-hit pose flash + turbo 720 spin + drop freeze!)
+    clips.append(build_combo_clip("finish_storm", "终极炫舞·飓风连转", [
+        (0.0, merge_pose(P_LUNGE_L, ARM_VOGUE_L)),
+        (0.5, merge_pose(P_LUNGE_R, ARM_VOGUE_R)),
+        (1.0, merge_pose(P_KICK_SIDE_L, ARM_DISCO_L)),
+        (1.5, merge_pose(P_KICK_SIDE_R, ARM_DISCO_R)),
+        (2.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (2.5, with_yaw(merge_pose(P_JUMP_TUCK, ARM_CLAP_HIGH), math.pi)),
+        (3.25, with_yaw(merge_pose(P_BOUNCE_L, ARM_OPEN), TAU)),
+        (4.0, with_yaw(merge_pose(P_KNEE_SNAP_L, ARM_X_LOCK), TAU + math.pi * 0.9)),
+        (4.75, with_yaw(merge_pose(P_JUMP_SPLIT_R, ARM_HIGH_V), TAU * 2.0)),
+        (5.5, with_yaw(merge_pose(P_SQUAT, ARM_LOW_DROP), TAU * 2.0)),
+        (6.0, with_yaw(merge_pose(P_WHIP_OUT_L, ARM_PUMP_L), TAU * 2.0)),
+        (6.5, with_yaw(merge_pose(P_WHIP_OUT_R, ARM_PUMP_R), TAU * 2.0)),
+        (7.0, with_yaw(merge_pose(P_JUMP_STAR, ARM_HIGH_V), TAU * 2.0)),
+        (7.5, with_yaw(merge_pose(P_LUNGE_R, ARM_SASS_R), TAU * 2.0)),
+    ], hold=0.18, overshoot=0.11))
 
+    # 21. 动感律动待机 (Groove — lively bouncy intro groove with crisp heel-taps & claps!)
+    clips.append(build_combo_clip("groove", "动感律动待机", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_PUMP_L)),
+        (1.0, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+        (2.0, merge_pose(P_TOE_TAP_L, ARM_SWING_L)),
+        (3.0, merge_pose(P_BOUNCE_L, ARM_CLAP_CHEST)),
+        (4.0, merge_pose(P_BOUNCE_R, ARM_PUMP_R)),
+        (5.0, merge_pose(P_BOUNCE_L, ARM_CLAP_HIGH)),
+        (6.0, merge_pose(P_TOE_TAP_R, ARM_SWING_R)),
+        (7.0, merge_pose(P_BOUNCE_R, ARM_CLAP_CHEST)),
+    ], hold=0.26, overshoot=0.09))
 
-def dance_spin(u, b):
-    """Full 360-degree athletic dance pirouette on the left foot, bursting open on beat 4!"""
-    # Prep 0..0.22, spin 0.22..0.72, flourish pose 0.72..0.92, settle 0.92..1.0
-    spin_t = smoothstep((u - 0.18) / 0.54)
-    yaw = spin_t * TAU
-    in_spin = smoothstep((u - 0.15) / 0.10) * smoothstep((0.76 - u) / 0.10)
-    burst = math.exp(-((b - 3.15) / 0.38) ** 2)
-    dip = beat_bounce(b)
+    # 22. 舞台谢幕庆功舞 (Victory — celebratory jumps, 360 spin, claps & proud V-pose!)
+    clips.append(build_combo_clip("victory", "舞台谢幕庆功舞", [
+        (0.0, merge_pose(P_BOUNCE_L, ARM_HIGH_V)),
+        (0.75, merge_pose(P_JUMP_TUCK, ARM_CLAP_HIGH)),
+        (1.5, merge_pose(P_LUNGE_R, ARM_DISCO_R)),
+        (2.25, with_yaw(merge_pose(P_BOUNCE_L, ARM_OPEN), math.pi)),
+        (3.0, with_yaw(merge_pose(P_TOE_TAP_L, ARM_HEART_FRAME), TAU)),
+        (4.0, with_yaw(merge_pose(P_KICK_HIGH_L, ARM_HIGH_V), TAU)),
+        (5.0, with_yaw(merge_pose(P_BOUNCE_R, ARM_CLAP_HIGH), TAU)),
+        (6.0, with_yaw(merge_pose(P_JUMP_STAR, ARM_HIGH_V), TAU)),
+        (7.0, with_yaw(merge_pose(P_LUNGE_L, ARM_DISCO_L), TAU)),
+    ], hold=0.26, overshoot=0.10))
 
-    # Right knee tucks into passé during the spin, then steps wide on landing!
-    fr_x = lerp(-0.15, -0.05, in_spin) - burst * 0.16
-    fr_y = FLOOR_Y + in_spin * 0.34
-    fr_z = lerp(-0.04, 0.14, in_spin)
+    # 23. 俏皮滑步救场 (Stumble — quick comedic slip & cool recovery!)
+    clips.append(build_combo_clip("stumble", "俏皮滑步救场", [
+        (0.0, merge_pose(P_CROSS_L, {"chest_pitch": 0.28, "chest_roll": -0.24, "wrist_l": [0.50, 0.22, 0.16], "wrist_r": [-0.46, 0.30, -0.08]})),
+        (1.0, merge_pose(P_LUNGE_R, {"chest_pitch": -0.16, "chest_roll": 0.22, "wrist_l": [0.46, 0.34, 0.10], "wrist_r": [-0.52, 0.14, 0.20]})),
+        (2.0, merge_pose(P_SQUAT, ARM_X_LOCK)),
+        (3.0, merge_pose(P_BOUNCE_L, ARM_SASS_L)),
+    ], total_beats=4.0, hold=0.22, overshoot=0.08))
 
-    # Arms pull tight to chest during spin (conservation of angular momentum!), explode wide on beat 4!
-    arm_x = lerp(0.32, 0.12, in_spin) + burst * 0.26
-    arm_y = lerp(-0.12, 0.08, in_spin) + burst * 0.28
-    arm_z = lerp(0.18, 0.30, in_spin) - burst * 0.08
-
-    return build_pose(
-        root=(0.06 * in_spin, 0.91 - dip * 0.05 + in_spin * 0.03 - burst * 0.04, 0.0),
-        body_yaw=yaw,
-        pelvis_roll=-0.06 * in_spin,
-        chest_pitch=0.05 * (1.0 - in_spin) - 0.08 * burst,
-        head_pitch=-0.04,
-        foot_l=(0.08 * in_spin + 0.12 * (1.0 - in_spin), FLOOR_Y, 0.02),
-        foot_r=(fr_x, fr_y, fr_z),
-        pin_l=True,
-        pin_r=fr_y < FLOOR_Y + 0.02,
-        knee_pole_r=(-0.85 if in_spin > 0.2 else -0.22, 0.15, 0.55),
-        toe_pitch_r=-0.34 if fr_y < FLOOR_Y + 0.02 else -1.15,
-        wrist_l=(arm_x, arm_y, arm_z),
-        wrist_r=(-arm_x, arm_y, arm_z),
-        elbow_pole_l=(0.85, -0.1, -0.25),
-        elbow_pole_r=(-0.85, -0.1, -0.25),
-    )
-
-
-def dance_moonwalk(u, b):
-    """Smooth heel-toe glide groove with crisp torso lean & cool fedora-tilt arm pose."""
-    env = edge_blend(u, 0.10)
-    phase = b * math.pi
-    s = math.sin(phase)
-    c = math.cos(phase)
-
-    # Sliding foot stays planted flat while alternating foot pops up on toe
-    fl_z = -s * 0.28 * env
-    fr_z = s * 0.28 * env
-    fl_y = FLOOR_Y + max(0.0, c) * 0.07 * env
-    fr_y = FLOOR_Y + max(0.0, -c) * 0.07 * env
-
-    return build_pose(
-        root=(s * 0.04 * env, 0.875 - abs(s) * 0.04 * env, 0.03 * env),
-        body_yaw=-0.38 * env,
-        pelvis_yaw=s * 0.12 * env,
-        chest_pitch=0.14 * env,
-        chest_roll=-0.08 * env,
-        head_pitch=-0.10 * env,
-        head_yaw=0.32 * env,
-        foot_l=(0.12, fl_y, fl_z),
-        foot_r=(-0.12, fr_y, fr_z),
-        pin_l=fl_y < FLOOR_Y + 0.015,
-        pin_r=fr_y < FLOOR_Y + 0.015,
-        toe_pitch_l=-0.32 if fl_y < FLOOR_Y + 0.02 else -0.95,
-        toe_pitch_r=-0.32 if fr_y < FLOOR_Y + 0.02 else -0.95,
-        # Right hand touches imaginary brim, left arm glides smoothly
-        wrist_l=(0.28, -0.18 + s * 0.12 * env, 0.22 - s * 0.16 * env),
-        wrist_r=(-0.14 * env - 0.30 * (1.0 - env), 0.28 * env - 0.14 * (1.0 - env), 0.22),
-        elbow_pole_l=(0.8, -0.5, -0.3),
-        elbow_pole_r=(-0.95, 0.1, 0.2),
-    )
-
-
-def dance_windmill(u, b):
-    """Low athletic sweep crouch into an explosive high sweeping crescent kick!"""
-    env = edge_blend(u, 0.09)
-    drop = math.exp(-((b - 1.0) / 0.45) ** 2) * env
-    sweep = math.exp(-((b - 2.55) / 0.48) ** 2) * env
-
-    # During drop: deep side lunge; during sweep: right leg whips wide & high across
-    fl = (0.24 + drop * 0.16, FLOOR_Y, 0.08 + drop * 0.08)
-    fr = (
-        -0.18 - drop * 0.26 - sweep * 0.42,
-        FLOOR_Y + sweep * 0.62,
-        -0.05 + sweep * 0.34,
-    )
-
-    return build_pose(
-        root=(0.10 * drop + 0.14 * sweep, 0.88 - drop * 0.30 + sweep * 0.05, -0.05 * drop),
-        pelvis_yaw=-0.35 * drop + 0.45 * sweep,
-        pelvis_roll=0.14 * drop + 0.22 * sweep,
-        chest_yaw=0.28 * drop - 0.30 * sweep,
-        chest_pitch=0.30 * drop - 0.10 * sweep,
-        chest_roll=-0.12 * drop - 0.18 * sweep,
-        head_pitch=-0.15 * drop,
-        foot_l=fl,
-        foot_r=fr,
-        pin_l=True,
-        pin_r=sweep < 0.08,
-        knee_pole_l=(0.55, 0.2, 0.85),
-        knee_pole_r=(-0.7, 0.4, 0.6),
-        toe_pitch_r=-0.34 if sweep < 0.08 else -1.10,
-        wrist_l=(0.35 + sweep * 0.22, -0.18 - drop * 0.14 + sweep * 0.38, 0.26),
-        wrist_r=(-0.35 - sweep * 0.20, -0.18 + drop * 0.18 + sweep * 0.22, 0.26 - drop * 0.18),
-        elbow_pole_l=(0.9, -0.3, -0.3),
-        elbow_pole_r=(-0.9, -0.3, -0.3),
-    )
-
-
-def dance_starjump(u, b):
-    """Deep anticipation plie -> soaring mid-air star-kick jump -> cushioned groove landing!"""
-    prep = math.exp(-((b - 0.85) / 0.35) ** 2)
-    air = math.exp(-((b - 2.0) / 0.45) ** 2)
-    land = math.exp(-((b - 3.15) / 0.35) ** 2)
-    crouch = clamp(prep + land, 0.0, 1.0)
-
-    lift = air * 0.46
-    return build_pose(
-        root=(0.0, 0.89 - crouch * 0.22 + lift, 0.0),
-        pelvis_pitch=crouch * 0.18 - air * 0.10,
-        chest_pitch=crouch * 0.22 - air * 0.15,
-        head_pitch=-crouch * 0.10 - air * 0.12,
-        foot_l=(0.16 + air * 0.36, FLOOR_Y + lift + air * 0.06, 0.04 + air * 0.14),
-        foot_r=(-0.16 - air * 0.36, FLOOR_Y + lift + air * 0.06, -0.04 - air * 0.14),
-        pin_l=air < 0.06,
-        pin_r=air < 0.06,
-        knee_pole_l=(0.45, 0.15, 0.85),
-        knee_pole_r=(-0.45, 0.15, 0.85),
-        toe_pitch_l=-0.34 if air < 0.06 else -1.15,
-        toe_pitch_r=-0.34 if air < 0.06 else -1.15,
-        wrist_l=(0.30 + air * 0.26, -0.18 - crouch * 0.12 + air * 0.58, 0.24 - air * 0.12),
-        wrist_r=(-0.30 - air * 0.26, -0.18 - crouch * 0.12 + air * 0.58, 0.24 - air * 0.12),
-        elbow_pole_l=(0.9, -0.2, -0.3),
-        elbow_pole_r=(-0.9, -0.2, -0.3),
-    )
-
-
-def dance_vogue(u, b):
-    """Crisp, stylish Audition pose hits — frame face, diagonal reach, hip cock, star freeze!"""
-    env = edge_blend(u, 0.08)
-    # 4 crisp beat poses with snappy transitions
-    s1 = smoothstep((b - 0.1) / 0.35) * (1.0 - smoothstep((b - 1.1) / 0.30))
-    s2 = smoothstep((b - 1.1) / 0.30) * (1.0 - smoothstep((b - 2.1) / 0.30))
-    s3 = smoothstep((b - 2.1) / 0.30) * (1.0 - smoothstep((b - 3.35) / 0.35))
-    dip = beat_bounce(b)
-
-    wl = v_add(
-        v_add(v_mul([0.18, 0.30, 0.22], s1), v_mul([0.52, 0.34, 0.14], s2)),
-        v_mul([0.24, -0.20, 0.16], s3),
-    )
-    wr = v_add(
-        v_add(v_mul([-0.22, -0.18, 0.16], s1), v_mul([-0.46, -0.20, 0.20], s2)),
-        v_mul([-0.42, 0.42, 0.20], s3),
-    )
-    w_sum = clamp(s1 + s2 + s3, 0.0, 1.0) * env
-    wl = v_lerp([0.31, -0.14, 0.22], wl, w_sum)
-    wr = v_lerp([-0.31, -0.14, 0.22], wr, w_sum)
-
-    return build_pose(
-        root=((0.09 * s1 - 0.10 * s2 + 0.08 * s3) * env, 0.885 - dip * 0.045, 0.0),
-        pelvis_yaw=(0.25 * s1 - 0.30 * s2 + 0.24 * s3) * env,
-        pelvis_roll=(-0.14 * s1 + 0.15 * s2 - 0.12 * s3) * env,
-        chest_yaw=(-0.22 * s1 + 0.25 * s2 - 0.20 * s3) * env,
-        chest_roll=(0.12 * s1 - 0.16 * s2 + 0.14 * s3) * env,
-        head_yaw=(0.18 * s1 - 0.22 * s2 + 0.12 * s3) * env,
-        head_roll=(-0.12 * s1 + 0.14 * s2 - 0.10 * s3) * env,
-        foot_l=(0.18 + 0.08 * s2 * env, FLOOR_Y, 0.08),
-        foot_r=(-0.18 - 0.08 * s3 * env, FLOOR_Y, -0.08),
-        wrist_l=wl,
-        wrist_r=wr,
-        elbow_pole_l=(0.95, 0.25 * s1 - 0.2, -0.2),
-        elbow_pole_r=(-0.95, 0.25 * s3 - 0.2, -0.2),
-    )
-
-
-def dance_finish_flare(u, b):
-    """FINISH MOVE climax: rapid spin-up -> soaring aerial split kick -> iconic superhero drop!"""
-    spin_t = smoothstep(u / 0.40)
-    air = math.exp(-((b - 2.15) / 0.42) ** 2)
-    drop = smoothstep((b - 2.75) / 0.35) * smoothstep((4.0 - b) / 0.35)
-
-    yaw = spin_t * TAU
-    lift = air * 0.52
-
-    fl = (
-        0.16 + air * 0.44 + drop * 0.18,
-        FLOOR_Y + lift + air * 0.28,
-        0.04 + air * 0.32 + drop * 0.16,
-    )
-    fr = (
-        -0.16 - air * 0.44 - drop * 0.14,
-        FLOOR_Y + lift - air * 0.05,
-        -0.04 - air * 0.26 - drop * 0.14,
-    )
-
-    return build_pose(
-        root=(0.0, 0.89 + lift - drop * 0.24, 0.0),
-        body_yaw=yaw,
-        pelvis_roll=air * 0.16,
-        chest_pitch=-0.16 * air + 0.18 * drop,
-        chest_yaw=0.22 * drop,
-        head_pitch=-0.12 * air - 0.08 * drop,
-        foot_l=fl,
-        foot_r=fr,
-        pin_l=air < 0.06,
-        pin_r=air < 0.06,
-        knee_pole_l=(0.4, 0.3, 0.9),
-        knee_pole_r=(-0.4, 0.2, 0.9),
-        toe_pitch_l=-0.34 if air < 0.06 else -1.20,
-        toe_pitch_r=-0.34 if air < 0.06 else -1.15,
-        wrist_l=(0.30 + air * 0.30 + drop * 0.20, -0.05 + air * 0.55 + drop * 0.42, 0.22),
-        wrist_r=(-0.30 - air * 0.30 - drop * 0.08, -0.05 + air * 0.55 - drop * 0.18, 0.22 + drop * 0.16),
-        elbow_pole_l=(0.9, 0.1, -0.3),
-        elbow_pole_r=(-0.9, -0.2, -0.3),
-    )
-
-
-def dance_victory(u, b):
-    """Confident joyful victory celebration loop for the Results screen."""
-    dip = beat_bounce(b)
-    sway = math.sin(TAU * u)
-    wave_hand = math.sin(TAU * u * 4.0)
-    return build_pose(
-        root=(sway * 0.07, 0.90 - dip * 0.045, 0.0),
-        pelvis_yaw=sway * 0.18,
-        pelvis_roll=-sway * 0.09,
-        chest_yaw=-sway * 0.12,
-        chest_roll=sway * 0.10,
-        chest_pitch=-0.05 + dip * 0.05,
-        head_roll=sway * 0.08,
-        head_pitch=-0.06 + beat_bounce(b - 0.1) * 0.08,
-        foot_l=(0.17, FLOOR_Y, 0.05),
-        foot_r=(-0.17, FLOOR_Y, -0.05),
-        # Right hand held high waving joyfully, left hand stylishly on hip!
-        wrist_l=(0.21, -0.24, 0.12),
-        wrist_r=(-0.34 + wave_hand * 0.08, 0.48 + dip * 0.06, 0.18),
-        elbow_pole_l=(0.95, -0.2, -0.2),
-        elbow_pole_r=(-0.85, 0.15, -0.25),
-    )
-
-
-def dance_stumble(u, b):
-    """Playful, natural Miss recovery — brief off-balance hop, waving arms, sheepish quick reset."""
-    env = edge_blend(u, 0.12)
-    hop = math.exp(-((b - 0.85) / 0.42) ** 2) * env
-    shrug = math.exp(-((b - 2.3) / 0.55) ** 2) * env
-    wobble = math.sin(TAU * u * 3.0) * hop
-    return build_pose(
-        root=(0.11 * hop - 0.04 * shrug, 0.86 - hop * 0.06, -0.05 * hop),
-        pelvis_roll=0.14 * wobble,
-        chest_pitch=0.18 * hop + 0.08 * shrug,
-        chest_roll=-0.16 * wobble,
-        head_pitch=0.18 * shrug,
-        head_roll=0.20 * shrug,
-        shrug_l=0.22 * shrug,
-        shrug_r=0.22 * shrug,
-        foot_l=(0.18 + hop * 0.10, FLOOR_Y, 0.04),
-        foot_r=(-0.16 - hop * 0.14, FLOOR_Y + hop * 0.16, -0.10 * hop),
-        pin_l=True,
-        pin_r=hop < 0.10,
-        wrist_l=(0.44 * hop + 0.34 * (1.0 - hop), 0.12 * hop - 0.10 * (1.0 - hop) + 0.06 * shrug, 0.22),
-        wrist_r=(-0.44 * hop - 0.34 * (1.0 - hop), 0.12 * hop - 0.10 * (1.0 - hop) + 0.06 * shrug, 0.22),
-        elbow_pole_l=(0.8, -0.4, -0.3),
-        elbow_pole_r=(-0.8, -0.4, -0.3),
-    )
+    return clips
 
 
 def main():
-    clips = [
-        make_clip("groove", "律动待机", dance_groove, duration=2.0, loop=True, steps=32),
-        make_clip("twostep", "街舞摇摆", dance_twostep, duration=2.0, loop=True, steps=32),
-        make_clip("shuffle", "曳步滑步", dance_shuffle, duration=2.0, loop=True, steps=32),
-        make_clip("kickswing", "青春甩腿", dance_kickswing, duration=2.0, loop=True, steps=32),
-        make_clip("wave", "丝滑波浪", dance_wave, duration=2.0, loop=True, steps=32),
-        make_clip("hippop", "点胯节拍", dance_hippop, duration=2.0, loop=True, steps=32),
-        make_clip("spin", "疾风回旋", dance_spin, duration=2.0, loop=True, steps=40),
-        make_clip("moonwalk", "太空滑步", dance_moonwalk, duration=2.0, loop=True, steps=32),
-        make_clip("windmill", "炫舞扫腿", dance_windmill, duration=2.0, loop=True, steps=32),
-        make_clip("starjump", "凌空跃动", dance_starjump, duration=2.0, loop=True, steps=32),
-        make_clip("vogue", "定格造型", dance_vogue, duration=2.0, loop=True, steps=32),
-        make_clip("finish_flare", "终极炫舞", dance_finish_flare, duration=2.0, loop=True, steps=40),
-        make_clip("victory", "舞台谢幕", dance_victory, duration=2.0, loop=True, steps=32),
-        make_clip("stumble", "俏皮失误", dance_stumble, duration=2.0, loop=False, steps=28),
-    ]
+    out_path = Path(__file__).resolve().parent.parent / "assets" / "dance.json"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    clips = build_all_clips()
     pack = {
         "version": 1,
-        "rig": {"names": NAMES, "parents": PARENTS, "lengths": LENGTHS},
-        "clips": clips,
-        "metadata": {
-            "source": "Dance Motion original biomechanically grounded 4-beat dance pack",
-            "license": "MIT",
+        "rig": {
+            "names": NAMES,
+            "parents": PARENTS,
+            "lengths": LENGTHS,
         },
+        "clips": clips,
     }
-    out = Path(__file__).resolve().parents[1] / "assets" / "dance.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"Wrote {len(clips)} clips to {out} ({out.stat().st_size} bytes)")
+    out_path.write_text(json.dumps(pack, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print(f"Wrote {len(clips)} snappy dance combo clips to {out_path} ({out_path.stat().st_size / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":
