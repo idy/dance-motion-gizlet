@@ -1,20 +1,29 @@
 id = "io.gizlet.idy.dance-motion-gizlet"
-version = "0.1.0"
+version = "0.2.0"
 name = "Dance Motion"
 kind = "app"
 category = "game"
-subcategories = ["music", "arcade"]
-description = "A short rhythm dance game driven by Gizlet Motion, with five difficulty levels and a stylized performer."
-color = "#172A66"
+subcategories = ["arcade"]
+description = "An Audition-style rhythm dance game powered by Gizlet Motion: nine character skins from ink brush stickmen to 3D robots, 14 grounded 4-beat dance routines, four original synth dance tracks, and five difficulty tiers up to 8 keys with reverse arrows."
+color = "#CF4027"
 license = "MIT"
 runtime = 1
-web_play = true
+icon = "store/icon.png"
+cover = "store/cover.png"
+screenshots = [
+    "store/screenshots/lobby.png",
+    "store/screenshots/play_ink.png",
+    "store/screenshots/play_neon.png",
+    "store/screenshots/play_g1.png",
+    "store/screenshots/play_mech.png",
+    "store/screenshots/results.png",
+]
 
 [names]
 zh-CN = "舞动节拍"
 
 [descriptions]
-zh-CN = "使用 Motion 角色骨骼和节拍输入完成短舞步，五档难度逐步增加音符密度和按键数量。"
+zh-CN = "基于 Gizlet Motion 打造的劲舞团节奏舞蹈游戏：内置水墨、霓虹、机甲、G1、Tesla 等 9 套经典形象与专属氛围舞台，14 组带脚锁的自然 4 拍舞步，4 首原创合成舞曲，5 档递进难度（4键→6键→红反键→8键+双反键）。"
 
 [about]
 en = "store/about.en.md"
@@ -26,31 +35,46 @@ tier = "lite"
 entry = "bin/dance-motion-gizlet"
 
 [[packages]]
-target = "wasm32-unknown-emscripten"
+target = "aarch64-apple-darwin"
 tier = "full"
-entry = "index.html"
+entry = "bin/dance-motion-gizlet"
 
 [[controls]]
 button = "dpad"
-action = "Choose lanes and hit the rhythm"
-actions = { zh-CN = "选择轨道并跟上节拍" }
+action = "Input arrow sequence, choose songs and difficulty"
+actions = { zh-CN = "输入舞步方向序列，或在选曲页切换曲目与难度" }
 
 [[controls]]
 button = "a"
-action = "Confirm, hit the beat"
-actions = { zh-CN = "确认、按节拍击打" }
+action = "Strike Beat 8 when the orb hits the sweet spot, or confirm"
+actions = { zh-CN = "第 8 拍节拍球进圈时敲击判定，或在菜单中确认" }
 
 [[controls]]
 button = "b"
-action = "Back or retry"
-actions = { zh-CN = "返回或重试" }
+action = "Pause during dance, or go back"
+actions = { zh-CN = "跳舞时暂停，菜单中返回或退出" }
+
+[[controls]]
+button = "l"
+action = "L1/R1 extra dance cues on Lv.3-5; L2/R2 orbit camera"
+actions = { zh-CN = "Lv.3-5 为额外舞步键，大厅中旋转视角；L2/R2 游戏中旋转视角" }
 
 [[controls]]
 button = "x"
-action = "Change difficulty"
-actions = { zh-CN = "切换难度" }
+action = "Switch skin in lobby/results; extra dance cue on Lv.5"
+actions = { zh-CN = "大厅/结算切换 9 套形象；Lv.5 作为额外舞步键" }
+
+[[controls]]
+button = "y"
+action = "Toggle Auto-Dance demo in lobby; extra dance cue on Lv.5"
+actions = { zh-CN = "大厅切换自动演示模式；Lv.5 作为额外舞步键" }
+
+[[controls]]
+button = "select"
+action = "Open 9-skin picker (lobby) or cycle skin mid-dance"
+actions = { zh-CN = "打开 9 套形象选择器（大厅）或跳舞中即时换肤" }
 
 [[controls]]
 button = "start"
-action = "Pause or resume"
-actions = { zh-CN = "暂停或继续" }
+action = "Pause, restart, or calibrate audio offset"
+actions = { zh-CN = "暂停、重开或调整音频延迟偏移" }
