@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Zig provides libunwind. Runtime 1 supplies raylib's system dependencies.
+set -euo pipefail
+args=()
+for flag in "$@"; do
+  case "$flag" in
+    -lgcc_s) args+=(-lunwind) ;;
+    -Wl,--fix-cortex-a53-843419|-Wl,-O1|--target=*) ;;
+    *) args+=("$flag") ;;
+  esac
+done
+exec zig cc -target aarch64-linux-gnu.2.36 -Wl,--allow-shlib-undefined "${args[@]}"
